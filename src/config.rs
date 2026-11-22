@@ -75,7 +75,7 @@ pub(crate) const TIMER_TICK_SCALED: u32 = 16_384 / TIMER_TICKS_PER_US;
 
 // timer configs
 pub(crate) const TIMER_BITMODE: timervals::Bitmode = timervals::Bitmode::_32bit;
-pub(crate) const TIMER_FREQUENCY: Frequency = Frequency::F1MHz;
+pub(crate) const TIMER_FREQUENCY_MODE: Frequency = Frequency::F16MHz;
 
 // rtc configs
 #[cfg(feature = "nrf52840")]
@@ -99,10 +99,10 @@ const RTC_COMPARE_MARGIN_TICKS: u32 = 3;
 #[cfg(feature = "nrf52840")]
 pub(crate) const RADIO_MARGIN_RTC_TICKS: u32 = {
     let ticks = us_to_rtc_ticks(ISR_MARGIN_US);
-    if ticks < RTC_COMPARE_MARGIN_TICKS as u64 {
+    if ticks < RTC_COMPARE_MARGIN_TICKS {
         RTC_COMPARE_MARGIN_TICKS
     } else {
-        ticks as u32
+        ticks
     }
 };
 
@@ -119,28 +119,18 @@ pub(crate) const RADIO_RAMPUP_US: u32 = match YIP_RADIO_RAMPUP_MODE {
 };
 
 #[cfg(feature = "nrf52840")]
-pub(crate) const RTC_TICK_HZ: u64 = {
+pub(crate) const RTC_TICK_HZ: u32 = {
     debug_assert!(RTC_PRESCALE <= 4095);
-    debug_assert!(32_768 % (RTC_PRESCALE as u64 + 1) == 0);
+    debug_assert!(32_768 % (RTC_PRESCALE + 1) == 0);
 
-    32_768 / (RTC_PRESCALE as u64 + 1)
+    32_768 / (RTC_PRESCALE + 1)
 };
 
-pub(crate) const TIMER_TICK_HZ: u64 = {
-    // Frequency encodes log2 prescaling from 16 MHz. Negative values select
-    // the faster nRF54 clocks. This also works with released embassy-nrf 0.11,
-    // which does not yet expose Frequency::as_hz().
-    let prescaler = TIMER_FREQUENCY as u8 as i8;
-    if prescaler >= 0 {
-        16_000_000u64 >> prescaler as u32
-    } else {
-        16_000_000u64 << (-prescaler) as u32
-    }
-};
 pub(crate) const TIMER_TICKS_PER_US: u32 = {
-    debug_assert!(TIMER_TICK_HZ % 1_000_000 == 0);
+    let timer_tick_hz = TIMER_FREQUENCY_MODE.as_hz();
+    debug_assert!(timer_tick_hz % 1_000_000 == 0);
 
-    (TIMER_TICK_HZ / 1_000_000) as u32
+    timer_tick_hz / 1_000_000
 };
 
 pub(crate) const TIMEOUT_MARGIN_TIMER_TICKS: u32 = TIMEOUT_MARGIN_US * TIMER_TICKS_PER_US;
@@ -198,11 +188,11 @@ pub(crate) const PACKETBUF_AIRTIME_TICKS: u32 =
 // helper functions
 #[inline]
 #[cfg(feature = "nrf52840")]
-pub(crate) const fn us_to_rtc_ticks(us: u32) -> u64 {
-    (us as u64 * RTC_TICK_HZ).div_ceil(1_000_000)
+pub(crate) const fn us_to_rtc_ticks(us: u32) -> u32 {
+    (us * RTC_TICK_HZ).div_ceil(1_000_000)
 }
 
-pub(crate) const fn us_to_timer_ticks(us: u32) -> u64 {
+pub(crate) const fn us_to_timer_ticks64(us: u32) -> u64 {
     us as u64 * TIMER_TICKS_PER_US as u64
 }
 
