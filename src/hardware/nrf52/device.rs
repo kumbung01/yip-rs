@@ -37,6 +37,12 @@ impl<H> DeviceContext<H> {
         self
     }
 
+    /// Reserve a third PPI group so central RX can end at an address deadline.
+    pub fn with_central_rx_group<G: Group>(mut self, group: Peri<'static, G>) -> Self {
+        self.ppi.set_central_rx_group(group.into());
+        self
+    }
+
     pub fn new<T, R, E, G>(
         radio: Peri<'static, RADIO>,
         timer: Peri<'static, T>,

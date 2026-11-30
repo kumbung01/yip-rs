@@ -44,7 +44,7 @@ probe runner and is not the USB upload procedure for this package.
 
 ## Hardware
 
-- RADIO, TIMER2, RTC2, EGU2/SWI2, PPI channels 0..11, PPI groups 0 and 1.
+- RADIO, TIMER2, RTC2, EGU2/SWI2, PPI channels 0..11, PPI groups 0..2.
 - External HF/LF crystals, matching nice!nano hardware.
 - Four active-low buttons to GND on P0.06, P0.08, P0.17, P0.20, with pull-ups.
   Adjust these four pin assignments in `src/main.rs` for your wiring.

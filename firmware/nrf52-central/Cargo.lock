@@ -278,6 +278,8 @@ dependencies = [
  "embassy-hal-internal",
  "embassy-sync",
  "embassy-time",
+ "embassy-time-driver",
+ "embassy-time-queue-utils",
  "embassy-usb-driver",
  "embedded-hal 0.2.7",
  "embedded-hal 1.0.0",
@@ -319,6 +321,14 @@ name = "embassy-time-driver"
 version = "0.2.2"
 dependencies = [
  "document-features",
+]
+
+[[package]]
+name = "embassy-time-queue-utils"
+version = "0.3.2"
+dependencies = [
+ "embassy-executor-timer-queue",
+ "heapless",
 ]
 
 [[package]]
@@ -935,6 +945,7 @@ dependencies = [
  "embassy-futures",
  "embassy-nrf",
  "embassy-sync",
+ "embassy-time",
  "yip",
 ]
 

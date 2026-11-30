@@ -74,7 +74,7 @@ implements them as no-ops, so `peripheral.rs` has no chip-specific code.
 - Four RADIO groups: RX, RX error, RX completion and ACK start.
 
 `DeviceContext::new` takes eleven RADIO channel tokens and four group tokens.
-Central retains its three-channel routing, with the remaining owned channels disabled.
+Central uses channels 0..4 and groups 0..2, with the remaining owned channels disabled.
 Stopping disarms only the owned GRTC compare, never the shared counter or CC11.
 
 ## Fixed connected RX / ACK routes
@@ -137,7 +137,14 @@ CRCERROR. A missed window therefore closes one packet airtime earlier. The next
 RX setup explicitly stops and clears the timer. CC2 ADDRESS capture remains
 available for sync processing. `timing-diagnostics` keeps TIMER running for its
 completion-latency captures and so keeps the full-packet deadline.
-Central retains its existing CC0/DPPI timer cleanup. Scan and central retain READY_START. Switching
+Central RX also ends at an address deadline (CC0). RXADDRESS fires during the
+central's own TX too, so RXREADY (channel 3) first arms channel 4 through group
+2; its RXADDRESS then stops TIMER10 and disarms itself. CRCOK, CRCERROR and the
+deadline share completion channel 2. A task subscribes to one channel only, so
+TIMER STOP lives on channel 4 and CLEAR on the slot-start channel 0; completion
+leaves the timer running until the next slot clears it. Replies start on the
+peripheral's hardware TXREADY, measured 79 us after central TX end with no
+jitter, 11 us before the deadline. Scan and central retain READY_START. Switching
 between sync and connected mode rewires endpoints with all owned channels off.
 The added EGU hops change hardware propagation delay; board verification is
 required for synchronization timing, especially sync acquisition and automatic TXEN.

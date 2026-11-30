@@ -54,6 +54,9 @@ pub(crate) struct Nrf52Ppi {
     mask: Chen,
     group: PpiGroup<'static>,
     completion_group: Option<PpiGroup<'static>>,
+    // Central RX-phase group: the address deadline and its ADDRESS disarm.
+    rx_group: Option<PpiGroup<'static>>,
+    // Channels armed only through groups, never by `enable()`.
     completion_mask: u32,
     routes: PeripheralRoutes,
 }
@@ -73,6 +76,7 @@ impl Nrf52Ppi {
             mask,
             group: group.into(),
             completion_group: None,
+            rx_group: None,
             completion_mask: 0,
             routes: PeripheralRoutes::default(),
         };
@@ -83,6 +87,11 @@ impl Nrf52Ppi {
     pub(crate) fn set_central_completion_group(&mut self, group: PpiGroup<'static>) {
         pac::PPI.chg(group.number()).write(|_| ());
         self.completion_group = Some(group);
+    }
+
+    pub(crate) fn set_central_rx_group(&mut self, group: PpiGroup<'static>) {
+        pac::PPI.chg(group.number()).write(|_| ());
+        self.rx_group = Some(group);
     }
 
     fn include_group(&mut self, channel: usize) {
@@ -232,7 +241,7 @@ impl PpiDriver for Nrf52Ppi {
 
         // 그룹에서 모든 채널을 제거한다.
         ppi.chg(self.group.number()).write(|_| ());
-        if let Some(group) = &self.completion_group {
+        for group in [&self.completion_group, &self.rx_group].into_iter().flatten() {
             ppi.chg(group.number()).write(|_| ());
         }
         self.completion_mask = 0;
@@ -268,11 +277,23 @@ impl PpiDriver for Nrf52Ppi {
             .number();
         let completion_enable = ppi.tasks_chg(completion_num).en();
         let completion_disable = ppi.tasks_chg(completion_num).dis();
-        self.completion_mask =
-            (1u32 << self.channels[2].number()) | (1u32 << self.channels[3].number());
+        let rx_num = self
+            .rx_group
+            .as_ref()
+            .expect("central requires an RX PPI group")
+            .number();
+        self.completion_mask = (1u32 << self.channels[2].number())
+            | (1u32 << self.channels[3].number())
+            | (1u32 << self.channels[9].number());
         ppi.chg(completion_num).write(|w| {
             w.set_ch(self.channels[2].number(), true);
             w.set_ch(self.channels[3].number(), true);
+        });
+        // The deadline (2) also belongs to the RX group, so a received ADDRESS
+        // can disarm it without touching CRCOK (3) in the completion group.
+        ppi.chg(rx_num).write(|w| {
+            w.set_ch(self.channels[2].number(), true);
+            w.set_ch(self.channels[9].number(), true);
         });
 
         // timer.comp0 -> radio.txen, group.en
@@ -322,6 +343,29 @@ impl PpiDriver for Nrf52Ppi {
 
         // A PPI channel has one fork; use a spare channel for the second group.
         self.connect(6, timer.events_compare(0), completion_enable, None);
+
+        // CC1 is an address deadline. ADDRESS also fires during our own TX, so
+        // the disarm channel is armed only once the radio is in RX: RXREADY
+        // enables the RX group; ADDRESS then disables the deadline (and itself).
+        // The radio always ends a matched packet with CRCOK or CRCERROR.
+        self.connect(
+            8,
+            radio.events_rxready(),
+            ppi.tasks_chg(rx_num).en(),
+            None,
+        );
+        self.connect(
+            9,
+            radio.events_address(),
+            ppi.tasks_chg(rx_num).dis(),
+            None,
+        );
+        self.connect(
+            10,
+            radio.events_crcerror(),
+            egu.tasks_trigger(timeslot_end),
+            Some(completion_disable),
+        );
 
         // Unlike the TX-only END capture, keep ADDRESS capture active through RX.
         // Scheduling uses CC3 only after these channels have been disabled.

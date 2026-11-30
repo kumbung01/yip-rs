@@ -6,7 +6,7 @@ nRF54LM20A application core, Secure mode, without a bootloader.
 packets and sends 200-byte button messages through session 0.
 
 - TIMER10, GRTC_CH0, EGU10.
-- PPI10 channels 0..4, PPI20 channel 0, PPI10 groups 0 and 1.
+- PPI10 channels 0..4, PPI20 channel 0, PPI10 groups 0..2.
 - PPIB21_CH0 -> PPIB11_CH0.
 - Buttons: P1.26, P1.09, P1.08, P0.05, active-low with pull-ups.
 - External HF/LF crystals; defmt RTT logging through SWD.

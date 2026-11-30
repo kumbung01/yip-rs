@@ -1,9 +1,7 @@
-use core::mem::size_of;
 use embassy_nrf::pac::{radio::vals as radiovals, timer::vals as timervals};
 use embassy_nrf::timer::Frequency;
 
 use crate::config::RadioBitrate::*;
-use crate::packetbuffer::PacketBuffer;
 
 #[derive(PartialEq, Eq)]
 pub(crate) enum UpdateResult {
@@ -180,8 +178,11 @@ pub(crate) const RADIO_PREAMBLE_BITS: u32 = RADIO_PREAMBLE_BYTES as u32 * 8;
 pub(crate) const ADDR_DELAY_TICKS: u32 = RADIO_RAMPUP_TIMER_TICKS
     + (RADIO_PREAMBLE_BITS + RADIO_ADDR_BITS) * TIMER_TICKS_PER_US / RADIO_BITS_PER_US;
 
+// Full-packet airtime: only nRF54 timing-diagnostics keeps a full-packet deadline.
+#[cfg(feature = "nrf54lm20")]
 pub(crate) const PACKETBUF_AIRTIME_TICKS: u32 =
-    (size_of::<PacketBuffer>() as u32 + RADIO_CRC_LEN_BYTES) * TIMER_TICKS_PER_BYTE;
+    (core::mem::size_of::<crate::packetbuffer::PacketBuffer>() as u32 + RADIO_CRC_LEN_BYTES)
+        * TIMER_TICKS_PER_BYTE;
 
 // helper functions
 #[inline]

@@ -6,11 +6,18 @@ edition = "2024"
 # Keep each firmware's dependency features and build output independent.
 [workspace]
 
+[features]
+# Log hardware-measured RADIO RX-on time (RXREADY -> DISABLED) every 100 ms.
+# Uses TIMER20/21, DPPIC20 channels 1-2, PPIB11/21 channels 1-2 and, if YIP
+# does not publish RXREADY itself, DPPIC10 channel 11. None are owned by YIP.
+rx-time-measure = ["dep:embassy-time"]
+
 [dependencies]
 yip = { path = "../..", default-features = false, features = ["nrf54lm20", "defmt"] }
 embassy-nrf = { version = "0.11", features = ["nrf54lm20-app-s", "gpiote", "unstable-pac", "time"] }
 embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executor-thread"] }
 embassy-futures = { version = "0.1" }
+embassy-time = { version = "0.5", optional = true }
 embassy-sync = { version = "0.8" }
 cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
 cortex-m-rt = "0.7.5"

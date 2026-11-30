@@ -121,6 +121,7 @@ impl Nrf54Ppi {
         for endpoint in [
             radio.publish_disabled(),
             radio.publish_txready(),
+            radio.publish_rxready(),
             radio.publish_crcok(),
             radio.publish_crcerror(),
             radio.publish_rxaddress(),
@@ -306,13 +307,18 @@ impl PpiDriver for Nrf54Ppi {
         let egu = egu.regs();
         let trigger = Trigger::TimeslotEnd.number();
         self.group.include(self.radio_channels.number(1));
-        // Central reuses the second group for one-shot completion. Both
-        // CRCOK and timeout publish on channel 2, so one disable gates both.
+        // Central reuses the second group for one-shot completion. Timeout,
+        // CRCOK and CRCERROR publish on channel 2, so one disable gates all.
         self.error_group.include(self.radio_channels.number(2));
+        // Third group: RX-phase address disarm (channel 4).
+        self.completion_group.include(self.radio_channels.number(4));
         self.connect_grtc(
             clock,
             &[
                 radio.subscribe_txen(),
+                // Each slot counts from 0: after a silent slot the timer was
+                // left running past CC0, after a reply it was stopped.
+                timer.subscribe_clear(),
                 timer.subscribe_start(),
                 self.group.subscribe_en(),
                 self.error_group.subscribe_en(),
@@ -327,17 +333,40 @@ impl PpiDriver for Nrf54Ppi {
 
         Self::connect(
             self.radio_channels.channel(2),
-            &[timer.publish_compare(0), radio.publish_crcok()],
+            &[
+                timer.publish_compare(0),
+                radio.publish_crcok(),
+                radio.publish_crcerror(),
+            ],
+            // A task subscribes to one channel only: TIMER STOP belongs to
+            // channel 4 and CLEAR to channel 0, so completion leaves the timer
+            // alone. CC0 cannot fire again before the next slot's CLEAR, and
+            // channel 2 is disarmed until then anyway.
             &[
                 egu.subscribe_trigger(trigger),
                 radio.subscribe_disable(),
-                timer.subscribe_stop(),
-                timer.subscribe_clear(),
                 self.error_group.subscribe_dis(),
+                self.completion_group.subscribe_dis(),
             ],
         );
+
+        // CC0 is an address deadline. RXADDRESS also fires during our own TX,
+        // so the disarm is armed only in RX: RXREADY enables channel 4, whose
+        // RXADDRESS stops TIMER10 (CC0 can no longer fire) and disarms itself.
+        // The radio always ends a matched packet with CRCOK or CRCERROR.
+        Self::connect(
+            self.radio_channels.channel(3),
+            &[radio.publish_rxready()],
+            &[self.completion_group.subscribe_en()],
+        );
+        Self::connect(
+            self.radio_channels.channel(4),
+            &[radio.publish_rxaddress()],
+            &[timer.subscribe_stop(), self.completion_group.subscribe_dis()],
+        );
         self.error_group.disable();
-        self.activate(&[0, 1]);
+        self.completion_group.disable();
+        self.activate(&[0, 1, 3]);
     }
 
     fn configure_sync(&mut self, clock: &mut Nrf54Clock, egu: &mut Nrf54Egu) {

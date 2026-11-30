@@ -101,7 +101,10 @@ impl ClockDriver for Nrf52Clock {
         let tx_ticks = ADDR_DELAY_TICKS
             + HEADER_TICKS
             + (bytes as u32 + RADIO_CRC_LEN_BYTES) * TIMER_TICKS_PER_BYTE;
-        let rx_ticks = ADDR_DELAY_TICKS + PACKETBUF_AIRTIME_TICKS;
+        // Address deadline for the reply: once RX matches an ADDRESS, the
+        // deadline is disarmed (see `configure_central`), so the reply's
+        // airtime is not part of it. Replies start on hardware TXREADY.
+        let rx_ticks = ADDR_DELAY_TICKS;
 
         let timeout_ticks =
             tx_ticks + rx_ticks + ACK_CHAIN_DELAY_TICKS + TIMEOUT_MARGIN_TIMER_TICKS;

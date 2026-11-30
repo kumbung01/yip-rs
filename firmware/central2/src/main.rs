@@ -47,7 +47,8 @@ async fn main(spawner: Spawner) {
         Irqs,
         seed,
     )
-    .with_central_completion_group(p.PPI_GROUP1);
+    .with_central_completion_group(p.PPI_GROUP1)
+    .with_central_rx_group(p.PPI_GROUP2);
 
     let sessions = yip::central::init::<LINKS>(device);
 
