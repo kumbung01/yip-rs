@@ -510,3 +510,34 @@ fn resync_replaces_unconsumed_connection_event_with_disconnect() {
     );
     assert!(take_event(&ep).is_none());
 }
+
+#[test]
+fn central_stop_reports_disconnect_only_for_connected_links() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut c = YipCentral::test_peer(false);
+    let [link0, link1] = YipCentral::session_endpoints::<2>();
+    while take_event(&link1).is_some() {}
+    c.stop();
+    assert!(!c.connected());
+    assert_eq!(take_event(&link0), Some(link::LinkState::Disconnected));
+    assert_eq!(take_event(&link0), None);
+    assert_eq!(take_event(&link1), None, "a link that never connected stays silent");
+}
+
+#[test]
+fn peripheral_stop_replaces_unread_connected_with_disconnect() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut p = YipPeripheral::test_peer(false);
+    let [ep] = YipPeripheral::session_endpoints();
+    // The app has not read the Connected event yet when the role is stopped.
+    ep.rx
+        .queue
+        .post_event(link::LinkState::Connected(link::LinkSubstate::Normal));
+    p.stop();
+    assert!(!p.connected());
+    let [ep] = YipPeripheral::session_endpoints();
+    assert_eq!(take_event(&ep), Some(link::LinkState::Disconnected));
+    assert_eq!(take_event(&ep), None, "the stale Connected must not survive stop()");
+    p.stop();
+    assert_eq!(take_event(&ep), None, "stopping again reports nothing");
+}

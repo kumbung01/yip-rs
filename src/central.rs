@@ -146,8 +146,11 @@ impl YipCentral {
         egu.clear_all();
 
         for (i, slot) in self.slots.iter_mut().enumerate() {
+            let ep = CHANNELS.link_ep(i);
+            // Tell the app before the silent reset; no-op for idle links.
+            slot.link.set_state(Disconnected, &ep.rx);
             slot.reset();
-            CHANNELS.link_ep(i).clear();
+            ep.clear();
         }
 
         self.state = CentralState::Idle;

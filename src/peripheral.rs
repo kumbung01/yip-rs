@@ -268,8 +268,11 @@ impl YipPeripheral {
         embassy_nrf::pac::POWER.tasks_lowpwr().write_value(1);
         egu.clear_all();
 
+        let ep = CHANNELS.link_ep(0);
+        // Tell the app before the silent reset; no-op if never connected.
+        self.slot.link.set_state(Disconnected, &ep.rx);
         self.slot.reset();
-        CHANNELS.link_ep(0).clear();
+        ep.clear();
 
         #[cfg(all(feature = "nrf54lm20", feature = "reduce-rram-latency"))]
         {
