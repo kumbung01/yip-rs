@@ -3,6 +3,7 @@ use crate::hardware::context::SlotContext;
 use crate::hardware::{
     clock::Nrf52Clock,
     egu::{Nrf52Egu, Nrf52EguInstance},
+    power::Nrf52Power,
     ppi::{Nrf52Ppi, PpiChannel, YIP_PPI_CHANNEL_COUNT},
     radio::Nrf52Radio,
 };
@@ -24,6 +25,7 @@ pub struct DeviceContext<H> {
     pub(crate) clock: Nrf52Clock,
     pub(crate) ppi: Nrf52Ppi,
     pub(crate) egu: Nrf52Egu,
+    pub(crate) power: Nrf52Power,
     pub(crate) context: SlotContext,
     _handler: PhantomData<H>,
 }
@@ -69,6 +71,7 @@ impl<H> DeviceContext<H> {
             clock: Nrf52Clock::new(rtc, timer),
             ppi: Nrf52Ppi::new(channels, group.into()),
             egu,
+            power: Nrf52Power,
             context,
             _handler: PhantomData,
         }

@@ -20,6 +20,14 @@ pub(crate) trait ClockDriver {
     fn set_next_slot_peripheral(&mut self, tm: &Self::Timing) -> Result<(u32, u32), ()>;
     /// Re-anchor `tm.sync` from the received packet's ADDRESS capture.
     fn update_sync(&mut self, tm: &mut Self::Timing) -> UpdateResult;
+
+    /// Timing diagnostics: interrupt latency at `point` as `(row, us)`, if the
+    /// backend can measure it.
+    #[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
+    fn irq_latency(&self, point: LatencyPoint) -> Option<(usize, u32)>;
+    /// Timing diagnostics: accumulate a sample from `irq_latency`.
+    #[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
+    fn record_irq_latency(&self, sample: (usize, u32));
 }
 
 #[derive(Default)]
@@ -30,4 +38,14 @@ pub(crate) struct Timing<T> {
     pub slot_now: u32,
     pub check_next_slot: bool,
     pub is_hb: bool,
+}
+
+/// Where an interrupt-latency diagnostic sample is taken.
+#[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
+#[derive(Clone, Copy)]
+pub(crate) enum LatencyPoint {
+    /// Scheduled heartbeat wake-up to handler entry.
+    Wake,
+    /// RX completion to handler entry.
+    RxDone,
 }

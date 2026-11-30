@@ -14,10 +14,12 @@
 
 pub(crate) mod clock;
 pub(crate) mod egu;
+pub(crate) mod power;
 pub(crate) mod ppi;
 pub(crate) mod radio;
 
 pub(crate) use clock::ClockDriver;
 pub(crate) use egu::EguDriver;
+pub(crate) use power::PowerDriver;
 pub(crate) use ppi::PpiDriver;
 pub(crate) use radio::RadioDriver;

@@ -335,6 +335,14 @@ impl ClockDriver for Nrf52Clock {
         UpdateResult::Updated
     }
 
+    #[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
+    fn irq_latency(&self, _point: crate::hardware::api::clock::LatencyPoint) -> Option<(usize, u32)> {
+        None
+    }
+
+    #[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
+    fn record_irq_latency(&self, _sample: (usize, u32)) {}
+
 }
 
 /// A TIMER capture is relative to the RTC edge, not the scheduled RX fraction.

@@ -421,6 +421,41 @@ impl ClockDriver for Nrf54Clock {
         UpdateResult::Updated
     }
 
+    #[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
+    fn irq_latency(&self, point: crate::hardware::api::clock::LatencyPoint) -> Option<(usize, u32)> {
+        use crate::hardware::api::clock::LatencyPoint;
+        match point {
+            LatencyPoint::Wake => {
+                let now = Instant::now().as_micros();
+                let cc = embassy_nrf::pac::GRTC.cc(self.grtc_num());
+                let scheduled =
+                    (u64::from(cc.cch().read().cch()) << 32) | u64::from(cc.ccl().read());
+                now.checked_sub(scheduled)
+                    .and_then(|us| u32::try_from(us).ok())
+                    .map(|us| (0, us))
+            }
+            LatencyPoint::RxDone => {
+                let timer = embassy_nrf::pac::TIMER10;
+                timer.tasks_capture(3).write_value(1);
+                let entry = timer.cc(3).read();
+                let event = timer.cc(0).read();
+                // CC1 stops/clears TIMER on timeout; only an intact CRC-success capture is usable.
+                (embassy_nrf::pac::RADIO.events_crcok().read() != 0 && event != 0 && entry >= event)
+                    .then_some((1, entry.wrapping_sub(event)))
+            }
+        }
+    }
+
+    #[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
+    fn record_irq_latency(&self, (row, us): (usize, u32)) {
+        use core::sync::atomic::Ordering::Relaxed;
+        let row = &YIP_IRQ_LATENCY[row];
+        row[0].fetch_add(1, Relaxed);
+        row[1].fetch_min(us, Relaxed);
+        row[2].fetch_max(us, Relaxed);
+        row[3].store(us, Relaxed);
+    }
+
 }
 
 /// TIMER capture is relative to the programmed whole-microsecond GRTC compare.
@@ -431,3 +466,16 @@ pub(crate) fn captured_timestamp(
 ) -> Option<Timestamp> {
     start.int().checked_add(ratio.timer_to_grtc(timer_ticks))
 }
+
+// Count/min/max/last microseconds: scheduled prewake -> handler, RX completion -> handler.
+#[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
+#[unsafe(no_mangle)]
+pub static YIP_IRQ_LATENCY: [[core::sync::atomic::AtomicU32; 4]; 2] = [const {
+    use core::sync::atomic::AtomicU32;
+    [
+        AtomicU32::new(0),
+        AtomicU32::new(u32::MAX),
+        AtomicU32::new(0),
+        AtomicU32::new(0),
+    ]
+}; 2];

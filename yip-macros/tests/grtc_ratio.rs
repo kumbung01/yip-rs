@@ -1,3 +1,6 @@
+// The included clock module has feature-gated diagnostics this crate does not declare.
+#![allow(unexpected_cfgs)]
+
 #[path = "../../src/hardware/nrf54/clock.rs"]
 mod clock;
 

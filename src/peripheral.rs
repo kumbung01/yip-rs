@@ -1,4 +1,6 @@
-use crate::hardware::api::{ClockDriver, EguDriver, PpiDriver, RadioDriver};
+use crate::hardware::api::{ClockDriver, EguDriver, PowerDriver, PpiDriver, RadioDriver};
+#[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
+use crate::hardware::api::clock::LatencyPoint;
 use core::cell::RefCell;
 use embassy_nrf::interrupt::{self, InterruptExt};
 use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex};
@@ -59,23 +61,6 @@ pub static YIP_TIMING: [[core::sync::atomic::AtomicU32; 4]; 10] = [const {
         AtomicU32::new(0),
     ]
 }; 10];
-
-// Count/min/max/last microseconds: scheduled prewake -> handler, RX completion -> handler.
-#[cfg(all(
-    feature = "timing-diagnostics",
-    feature = "nrf54lm20",
-    target_arch = "arm"
-))]
-#[unsafe(no_mangle)]
-pub static YIP_IRQ_LATENCY: [[core::sync::atomic::AtomicU32; 4]; 2] = [const {
-    use core::sync::atomic::AtomicU32;
-    [
-        AtomicU32::new(0),
-        AtomicU32::new(u32::MAX),
-        AtomicU32::new(0),
-        AtomicU32::new(0),
-    ]
-}; 2];
 
 #[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
 fn record_timing(index: usize, cycles: u32) {
@@ -198,10 +183,7 @@ pub fn init(mut device: DeviceContext<YipInterruptHandler>, id: u8) -> YipSessio
         core.DWT.enable_cycle_counter();
     }
     device.clock.calibrate_hfclk();
-    #[cfg(feature = "nrf52840")]
-    device.ppi.calibrate_rtc_ratio(&mut device.clock);
-    #[cfg(feature = "nrf54lm20")]
-    device.ppi.calibrate_grtc_ratio(&mut device.clock);
+    device.ppi.calibrate_clock_ratio(&mut device.clock);
     let irq = device.egu.irq();
 
     let mut role = YipPeripheral::new(device, id);
@@ -229,14 +211,7 @@ impl YipPeripheral {
             self.state,
             self.slot.link.state
         );
-        #[cfg(feature = "nrf54lm20")]
-        {
-            embassy_nrf::pac::ICACHE
-                .enable()
-                .write(|w| w.set_enable(true));
-            cortex_m::asm::dsb();
-            cortex_m::asm::isb();
-        }
+        self.device.power.start_peripheral();
         self.setup();
         self.device.clock.start_peripheral();
         self.sync_start();
@@ -262,8 +237,6 @@ impl YipPeripheral {
         clock.stop_peripheral();
         radio.disable();
         clock.stop_hfclk();
-        #[cfg(feature = "nrf54lm20")]
-        embassy_nrf::pac::POWER.tasks_lowpwr().write_value(1);
         egu.clear_all();
 
         let ep = CHANNELS.link_ep(0);
@@ -272,27 +245,8 @@ impl YipPeripheral {
         self.slot.reset();
         ep.clear();
 
-        #[cfg(all(feature = "nrf54lm20", feature = "reduce-rram-latency"))]
-        {
-            embassy_nrf::pac::RRAMC
-                .power()
-                .lowpowerconfig()
-                .modify(|w| {
-                    w.set_mode(embassy_nrf::pac::rramc::vals::Mode::PowerOff);
-                });
-        }
-
         self.state = PeripheralState::Idle;
-
-        #[cfg(feature = "nrf54lm20")]
-        {
-            cortex_m::asm::dsb();
-            embassy_nrf::pac::ICACHE
-                .enable()
-                .write(|w| w.set_enable(false));
-            cortex_m::asm::dsb();
-            cortex_m::asm::isb();
-        }
+        self.device.power.stop_peripheral();
     }
 
     pub(crate) fn setup(&mut self) {
@@ -305,30 +259,10 @@ impl YipPeripheral {
     }
 
     fn on_interrupt(&mut self) {
-        #[cfg(all(
-            feature = "timing-diagnostics",
-            feature = "nrf54lm20",
-            target_arch = "arm"
-        ))]
+        #[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
         let irq_latency = match self.state {
-            PeripheralState::HbWait => {
-                let now = embassy_time::Instant::now().as_micros();
-                let cc = embassy_nrf::pac::GRTC.cc(self.device.clock.grtc_num());
-                let scheduled =
-                    (u64::from(cc.cch().read().cch()) << 32) | u64::from(cc.ccl().read());
-                now.checked_sub(scheduled)
-                    .and_then(|us| u32::try_from(us).ok())
-                    .map(|us| (0, us))
-            }
-            PeripheralState::Rx => {
-                let timer = embassy_nrf::pac::TIMER10;
-                timer.tasks_capture(3).write_value(1);
-                let entry = timer.cc(3).read();
-                let event = timer.cc(0).read();
-                // CC1 stops/clears TIMER on timeout; only an intact CRC-success capture is usable.
-                (embassy_nrf::pac::RADIO.events_crcok().read() != 0 && event != 0 && entry >= event)
-                    .then_some((1, entry.wrapping_sub(event)))
-            }
+            PeripheralState::HbWait => self.device.clock.irq_latency(LatencyPoint::Wake),
+            PeripheralState::Rx => self.device.clock.irq_latency(LatencyPoint::RxDone),
             _ => None,
         };
         #[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
@@ -357,18 +291,9 @@ impl YipPeripheral {
                 record_timing(phase as usize, cycles);
             }
         }
-        #[cfg(all(
-            feature = "timing-diagnostics",
-            feature = "nrf54lm20",
-            target_arch = "arm"
-        ))]
-        if let Some((index, us)) = irq_latency {
-            use core::sync::atomic::Ordering::Relaxed;
-            let row = &YIP_IRQ_LATENCY[index];
-            row[0].fetch_add(1, Relaxed);
-            row[1].fetch_min(us, Relaxed);
-            row[2].fetch_max(us, Relaxed);
-            row[3].store(us, Relaxed);
+        #[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
+        if let Some(sample) = irq_latency {
+            self.device.clock.record_irq_latency(sample);
         }
     }
 }
@@ -559,6 +484,7 @@ impl YipPeripheral {
             clock,
             ppi,
             egu,
+            power,
             context: ctx,
             ..
         } = &mut self.device;
@@ -588,17 +514,8 @@ impl YipPeripheral {
             radio.set_packetptr(self.rxbuf.as_mut_ptr());
         }
 
-        // Prepare RRAM before arming RX so the completion IRQ can wake quickly.
-        #[cfg(all(feature = "nrf54lm20", feature = "reduce-rram-latency"))]
-        {
-            embassy_nrf::pac::RRAMC
-                .power()
-                .lowpowerconfig()
-                .modify(|w| {
-                    w.set_mode(embassy_nrf::pac::rramc::vals::Mode::Standby);
-                });
-            embassy_nrf::pac::RRAMC.tasks_wakeup().write_value(1);
-        }
+        // Before arming RX, so the completion IRQ can wake quickly.
+        power.prepare_rx();
 
         ppi.configure_peripheral_next_rx(clock, egu);
         egu.select_interrupt(TimeslotEnd);
@@ -614,6 +531,7 @@ impl YipPeripheral {
             clock,
             ppi,
             egu,
+            power,
             context: ctx,
             ..
         } = &mut self.device;
@@ -623,15 +541,7 @@ impl YipPeripheral {
         let tm = &mut self.timing;
         let ep = CHANNELS.link_ep(0);
 
-        #[cfg(all(feature = "nrf54lm20", feature = "reduce-rram-latency"))]
-        {
-            embassy_nrf::pac::RRAMC
-                .power()
-                .lowpowerconfig()
-                .modify(|w| {
-                    w.set_mode(embassy_nrf::pac::rramc::vals::Mode::PowerOff);
-                });
-        }
+        power.finish_rx();
 
         let events = radio.take_interrupt_events();
         let rx_failed = !events.crc_ok;

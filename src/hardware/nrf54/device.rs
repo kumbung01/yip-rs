@@ -2,6 +2,7 @@ use crate::hardware::api::RadioDriver;
 use crate::hardware::clock::{GrtcChannel, Nrf54Clock};
 use crate::hardware::context::SlotContext;
 use crate::hardware::egu::Nrf54Egu;
+use crate::hardware::power::Nrf54Power;
 use crate::hardware::ppi::{
     Channel, Group as PpiGroup, Nrf54Ppi, PeriDomain, RADIO_CHANNEL_COUNT, Radio as RadioDomain,
 };
@@ -22,6 +23,7 @@ pub struct DeviceContext<H> {
     pub(crate) clock: Nrf54Clock,
     pub(crate) ppi: Nrf54Ppi,
     pub(crate) egu: Nrf54Egu,
+    pub(crate) power: Nrf54Power,
     pub(crate) context: SlotContext,
     _handler: PhantomData<H>,
 }
@@ -60,6 +62,7 @@ impl<H> DeviceContext<H> {
             clock: Nrf54Clock::new(grtc, timer),
             ppi: Nrf54Ppi::new(radio_channels, peri_channels, bridge, groups),
             egu,
+            power: Nrf54Power,
             context,
             _handler: PhantomData,
         }

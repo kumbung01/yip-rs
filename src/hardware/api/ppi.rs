@@ -13,4 +13,7 @@ pub(crate) trait PpiDriver {
     fn configure_peripheral_hb_wait(&mut self, clock: &mut Self::Clock, egu: &mut Self::Egu);
     fn configure_peripheral_next_rx(&mut self, clock: &mut Self::Clock, egu: &mut Self::Egu);
     fn configure_peripheral_tx_ack(&mut self, egu: &mut Self::Egu);
+    /// Measure the low-frequency timebase against the 1 MHz TIMER synchronously
+    /// and store the ratio in `clock`, before any radio route is installed.
+    fn calibrate_clock_ratio(&mut self, clock: &mut Self::Clock);
 }

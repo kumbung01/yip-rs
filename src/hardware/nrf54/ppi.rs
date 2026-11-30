@@ -511,6 +511,10 @@ impl PpiDriver for Nrf54Ppi {
         self.activate(&[0, 4, 7, 10]);
     }
 
+    fn calibrate_clock_ratio(&mut self, clock: &mut Nrf54Clock) {
+        self.calibrate_grtc_ratio(clock);
+    }
+
     fn configure_peripheral_tx_ack(&mut self, _egu: &mut Nrf54Egu) {
         self.clear_peripheral_next_rx();
         #[cfg(feature = "ack-diagnostics")]

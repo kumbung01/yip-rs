@@ -44,8 +44,9 @@ workarounds are documented for LM20A and engineering B.
 ## Instruction cache lifecycle
 
 The nRF54 peripheral enables ICACHE at the beginning of `start()` and disables
-it after cleanup in `stop()`, with synchronization barriers. Firmware `main()`
-does not configure it separately. This is independent of defmt and the
+it after cleanup in `stop()`, with synchronization barriers, through the
+`PowerDriver` hooks in `power.rs`. Firmware `main()` does not configure it
+separately. This is independent of defmt and the
 reduce-rram-latency feature. Resync leaves the cache enabled while the role runs.
 The cache is a CPU-wide resource; this lifecycle applies globally.
 
@@ -59,6 +60,11 @@ mode back to PowerOff. This behavior does not depend on `defmt`.
 
 Standby increases idle power while an RX window is scheduled. This changes
 global RRAMC settings, so applications sharing RRAMC must coordinate this policy.
+
+ICACHE, RRAM and the CONSTLAT release on stop live in `power.rs`
+(`Nrf54Power`), behind the chip-neutral `PowerDriver` hooks that the role calls:
+`start_peripheral`, `stop_peripheral`, `prepare_rx` and `finish_rx`. nRF52
+implements them as no-ops, so `peripheral.rs` has no chip-specific code.
 
 ## Resources
 

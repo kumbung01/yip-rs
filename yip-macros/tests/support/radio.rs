@@ -7,7 +7,7 @@ pub(crate) mod api;
 mod context;
 
 use crate::{config::UpdateResult, interrupt::Interrupt, pac::radio::vals::Txpower};
-use api::{ClockDriver, EguDriver, PpiDriver, RadioDriver};
+use api::{ClockDriver, EguDriver, PowerDriver, PpiDriver, RadioDriver};
 
 macro_rules! impl_yip_egu_handlers {
     () => {};
@@ -35,6 +35,7 @@ pub mod device {
         pub(crate) clock: super::Clock,
         pub(crate) ppi: super::Ppi,
         pub(crate) egu: super::Egu,
+        pub(crate) power: super::Power,
         pub(crate) context: super::context::SlotContext,
         handler: core::marker::PhantomData<H>,
     }
@@ -45,6 +46,7 @@ pub mod device {
                 clock: Default::default(),
                 ppi: super::Ppi,
                 egu: super::Egu,
+                power: super::Power,
                 context: Default::default(),
                 handler: core::marker::PhantomData,
             }
@@ -181,4 +183,13 @@ impl PpiDriver for Ppi {
     fn configure_peripheral_hb_wait(&mut self, _: &mut Clock, _: &mut Egu) {}
     fn configure_peripheral_next_rx(&mut self, _: &mut Clock, _: &mut Egu) {}
     fn configure_peripheral_tx_ack(&mut self, _: &mut Egu) {}
+    fn calibrate_clock_ratio(&mut self, _: &mut Clock) {}
+}
+
+pub(crate) struct Power;
+impl PowerDriver for Power {
+    fn start_peripheral(&mut self) {}
+    fn stop_peripheral(&mut self) {}
+    fn prepare_rx(&mut self) {}
+    fn finish_rx(&mut self) {}
 }

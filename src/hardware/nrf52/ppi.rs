@@ -495,6 +495,10 @@ impl PpiDriver for Nrf52Ppi {
         self.enable_channels(self.routes.rx);
     }
 
+    fn calibrate_clock_ratio(&mut self, clock: &mut Nrf52Clock) {
+        self.calibrate_rtc_ratio(clock);
+    }
+
     fn configure_peripheral_tx_ack(&mut self, _egu: &mut Nrf52Egu) {
         let radio = pac::RADIO;
         let egu = _egu.regs();
