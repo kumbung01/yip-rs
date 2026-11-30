@@ -56,6 +56,17 @@ impl Link {
         true
     }
 
+    /// Tear-down notification: unlike `try_set_state`, never fails. An
+    /// unconsumed earlier transition is replaced, so the app always sees the
+    /// final state of a link that is being reset.
+    pub(crate) fn force_set_state(&mut self, state: LinkState, conn: &ConnSignaler) {
+        if self.state == state {
+            return;
+        }
+        conn.replace(state);
+        self.state = state;
+    }
+
     pub(crate) fn reset(&mut self) {
         self.current_rx = None;
         self.current_tx = None;

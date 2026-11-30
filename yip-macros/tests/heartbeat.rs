@@ -167,6 +167,12 @@ mod peripheral {
         pub fn radio_stops(&self) -> usize {
             self.device.radio.stops
         }
+        pub fn expire_anchor(&mut self) {
+            self.device.clock.fail_schedule = true;
+        }
+        pub fn has_pending_tx(&self) -> bool {
+            self.slot.link.current_tx.is_some()
+        }
         pub fn scanning(&self) -> bool {
             self.state == PeripheralState::Syncing
         }
@@ -434,4 +440,62 @@ fn handshake_sync_with_same_epoch_is_acknowledged() {
     }
     let [ep] = YipPeripheral::session_endpoints();
     assert_eq!(ep.rx.try_receive().unwrap().as_ref(), &[7, 7, 7]);
+}
+
+#[test]
+fn expired_anchor_rescan_resets_link_and_notifies_app() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut c, mut p) = (
+        YipCentral::test_peer(false),
+        YipPeripheral::test_peer(false),
+    );
+    exchange(&mut c, &mut p, true, true, true);
+    exchange(&mut c, &mut p, true, true, false);
+    let [ep] = YipPeripheral::session_endpoints();
+    enqueue(ep, &(50..90).collect::<Vec<u8>>());
+    let [ep] = YipPeripheral::session_endpoints();
+    enqueue(ep, &[1, 2, 3]);
+    c.jump(998);
+    // First fragment goes out unacknowledged, so a partial packet is in flight.
+    exchange(&mut c, &mut p, true, false, false).unwrap();
+    assert!(p.has_pending_tx());
+    // The next window cannot be scheduled (e.g. after a long debugger halt).
+    p.expire_anchor();
+    assert!(exchange(&mut c, &mut p, false, false, false).is_none());
+    assert!(p.scanning(), "peripheral must rescan");
+    assert!(!p.connected(), "link state must be reset");
+    assert!(!p.has_pending_tx(), "the in-flight packet must not survive");
+    let [ep] = YipPeripheral::session_endpoints();
+    assert_eq!(ep.tx.queue.size(), 0, "queued TX must be cleared");
+    assert_eq!(
+        ep.conn.channel.try_receive().ok(),
+        Some(link::LinkState::Disconnected),
+        "the peripheral app must see the disconnect"
+    );
+}
+
+#[test]
+fn resync_replaces_unconsumed_connection_event_with_disconnect() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut c, mut p) = (
+        YipCentral::test_peer(false),
+        YipPeripheral::test_peer(false),
+    );
+    exchange(&mut c, &mut p, true, true, true);
+    // The app has not consumed the earlier Connected event yet.
+    let [ep] = YipPeripheral::session_endpoints();
+    ep.conn
+        .channel
+        .try_send(link::LinkState::Connected(link::LinkSubstate::Normal))
+        .unwrap();
+    c.reset_link();
+    assert!(exchange(&mut c, &mut p, true, true, false).is_none());
+    assert!(p.scanning(), "a full channel must not block the reset");
+    let [ep] = YipPeripheral::session_endpoints();
+    assert_eq!(
+        ep.conn.channel.try_receive().ok(),
+        Some(link::LinkState::Disconnected),
+        "the stale Connected event is replaced"
+    );
+    assert!(ep.conn.channel.try_receive().is_err());
 }

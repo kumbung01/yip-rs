@@ -393,9 +393,14 @@ impl YipPeripheral {
         }
     }
 
+    /// Tear down the link and rescan. The app is always told: an unconsumed
+    /// earlier transition is replaced by `Disconnected`.
     fn resync(&mut self) {
         #[cfg(feature = "retry-diagnostics")]
         record_retry_window(1 << 5);
+        self.slot
+            .link
+            .force_set_state(Disconnected, &CHANNELS.link_ep(0).conn);
         self.device.ppi.clear();
         self.device.radio.disable();
         self.slot.reset();
@@ -571,7 +576,8 @@ impl YipPeripheral {
                 ctx.refslot,
                 self.timing.loop_us
             );
-            self.sync_start();
+            // The anchor expired; reset so no pending TX survives into the next sync.
+            self.resync();
             return;
         };
 
@@ -647,7 +653,7 @@ impl YipPeripheral {
             // we must check next slot
             tm.check_next_slot = true;
 
-            if retry.is_timeout(tm.slot_now) && link.try_set_state(Disconnected, &ep.conn) {
+            if retry.is_timeout(tm.slot_now) {
                 link_diagnostic!(
                     "LINK P TIMEOUT id={} reason=rx slot={} retry_from={:?} rxready={}",
                     self.id,
@@ -690,7 +696,7 @@ impl YipPeripheral {
             self.idle_heartbeats = 0;
             tm.check_next_slot = true;
 
-            if retry.is_timeout(tm.slot_now) && link.try_set_state(Disconnected, &ep.conn) {
+            if retry.is_timeout(tm.slot_now) {
                 link_diagnostic!(
                     "LINK P TIMEOUT id={} reason=header slot={} retry_from={:?}",
                     self.id,
@@ -726,21 +732,14 @@ impl YipPeripheral {
                 .and_then(|(_, sync)| SyncPacket::decode(sync).ok())
                 .is_some_and(|sync| sync.epoch != self.sync_epoch);
         if central_reset {
-            if link.try_set_state(Disconnected, &ep.conn) {
-                link_diagnostic!(
-                    "LINK P CENTRAL_RESET id={} slot={} epoch={}",
-                    self.id,
-                    tm.slot_now,
-                    self.sync_epoch
-                );
-                self.resync();
-            } else {
-                // Retry once the app consumes the previous state. RX DISABLED
-                // already started TX ramp-up; disarm it before disabling.
-                ppi.disable();
-                radio.disable();
-                self.prepare_next_rx();
-            }
+            link_diagnostic!(
+                "LINK P CENTRAL_RESET id={} slot={} epoch={}",
+                self.id,
+                tm.slot_now,
+                self.sync_epoch
+            );
+            // resync disarms PPI and disables the radio before TX can START.
+            self.resync();
             return;
         }
 
@@ -831,7 +830,7 @@ impl YipPeripheral {
 
         let is_new_packet_tx = if tx_failed {
             let slot_now = tm.slot_now;
-            if retry.is_timeout(slot_now) && link.try_set_state(Disconnected, &ep.conn) {
+            if retry.is_timeout(slot_now) {
                 link_diagnostic!(
                     "LINK P TIMEOUT id={} reason=tx_ack slot={} retry_from={:?} sn={} peer_nesn={}",
                     self.id,

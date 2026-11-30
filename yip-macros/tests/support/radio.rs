@@ -119,6 +119,8 @@ impl RadioDriver for Radio {
 #[derive(Default)]
 pub(crate) struct Clock {
     pub hf_stops: usize,
+    /// Simulates an expired sync anchor: scheduling the next RX fails.
+    pub fail_schedule: bool,
 }
 impl ClockDriver for Clock {
     type Timing = clock::Timing;
@@ -140,6 +142,9 @@ impl ClockDriver for Clock {
     fn set_next_sync(&mut self) {}
     fn set_next_hb_wake(&mut self, _: &Self::Timing) {}
     fn set_next_slot_peripheral(&mut self, _: &Self::Timing) -> Result<(u32, u32), ()> {
+        if self.fail_schedule {
+            return Err(());
+        }
         Ok((1, 300))
     }
     fn update_sync(&mut self, _: &mut Self::Timing) -> UpdateResult {

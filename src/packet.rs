@@ -21,6 +21,13 @@ impl ConnSignaler {
     pub(crate) fn try_send(&self, state: LinkState) -> Result<(), TrySendError<LinkState>> {
         self.channel.try_send(state)
     }
+
+    /// Drop any unconsumed transition and publish `state` in its place.
+    pub(crate) fn replace(&self, state: LinkState) {
+        self.channel.clear();
+        // Cannot fail: the channel was just emptied inside the ISR's critical section.
+        let _ = self.channel.try_send(state);
+    }
 }
 
 impl ConnWaiter {
