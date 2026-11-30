@@ -7,12 +7,16 @@ use crate::linkedlist::*;
 
 static_pool!(
     pub TxPacketPool: TxPacketStorage,
-    init: TxPool::new([const {core::cell::UnsafeCell::new(Packet::new())}; YIP_POOL_SIZE]),
+    slot: Packet = Packet::new(),
+    size: YIP_POOL_SIZE,
+    init: TxPool::new,
 );
 
 static_pool!(
     pub RxPacketPool: RxPacketStorage,
-    init: RxPool::new([const {core::cell::UnsafeCell::new(Packet::new())}; YIP_POOL_SIZE]),
+    slot: Packet = Packet::new(),
+    size: YIP_POOL_SIZE,
+    init: RxPool::new,
 );
 
 type TxPacketStorage = TxPool<Packet, CriticalSectionRawMutex, YIP_POOL_SIZE, YIP_MAX_LINK_COUNT>;

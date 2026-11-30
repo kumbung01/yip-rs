@@ -164,14 +164,32 @@ where
     }
 }
 
-pub(crate) struct PoolInner<T, R: RawMutex, const N: usize> {
-    data: [UnsafeCell<T>; N],
+/// Item storage of a pool, kept in its own `static`.
+///
+/// Pool bookkeeping has non-zero initial values (free-list links, semaphore
+/// permits), which would put a combined `static` in `.data`: a flash copy of
+/// every slot, copied to RAM at boot. Items start zeroed, so on their own they
+/// land in `.bss`.
+pub(crate) struct PoolSlots<T, const N: usize>([UnsafeCell<T>; N]);
+
+impl<T, const N: usize> PoolSlots<T, N> {
+    pub(crate) const fn new(slots: [UnsafeCell<T>; N]) -> Self {
+        Self(slots)
+    }
+}
+
+// SAFETY: a slot is only reached through the pool, which hands each index to
+// one owner at a time (see `PoolInner`).
+unsafe impl<T: Send, const N: usize> Sync for PoolSlots<T, N> {}
+
+pub(crate) struct PoolInner<T: 'static, R: RawMutex, const N: usize> {
+    data: &'static PoolSlots<T, N>,
     nodes: [UnsafeCell<Node>; N],
     free_list: Mutex<R, RefCell<IndexList>>,
 }
 
 impl<T: Reset, R: RawMutex, const N: usize> PoolInner<T, R, N> {
-    pub(crate) const fn new(data: [UnsafeCell<T>; N]) -> Self {
+    pub(crate) const fn new(data: &'static PoolSlots<T, N>) -> Self {
         const {
             debug_assert!(N <= NodeIndex::MAX.get() as usize + 1, "invalid pool size");
         }
@@ -204,19 +222,19 @@ impl<T: Reset, R: RawMutex, const N: usize> PoolInner<T, R, N> {
             .lock(|state| unsafe { state.borrow_mut().pop(&self.nodes) })?;
 
         unsafe {
-            (&mut *self.data[index.get() as usize].get()).clear();
+            (&mut *self.data.0[index.get() as usize].get()).clear();
         }
 
         Some(index)
     }
 
     unsafe fn data_ptr(&self, index: NodeIndex) -> *mut T {
-        self.data[index.get() as usize].get()
+        self.data.0[index.get() as usize].get()
     }
 
     unsafe fn release_index(&self, index: NodeIndex) {
         unsafe {
-            (&mut *self.data[index.get() as usize].get()).clear();
+            (&mut *self.data.0[index.get() as usize].get()).clear();
         }
 
         self.free_list.lock(|state| unsafe {
@@ -257,7 +275,7 @@ impl<T: Reset, R: RawMutex, const N: usize> PoolInner<T, R, N> {
 
 unsafe impl<T: Send, R: RawMutex + Sync, const N: usize> Sync for PoolInner<T, R, N> {}
 
-pub(crate) struct TxPool<T, R: RawMutex, const N: usize, const W: usize> {
+pub(crate) struct TxPool<T: 'static, R: RawMutex, const N: usize, const W: usize> {
     inner: PoolInner<T, R, N>,
     waiters: FairSemaphore<R, W>,
 }
@@ -267,7 +285,7 @@ where
     T: Reset + 'static,
     R: RawMutex + 'static,
 {
-    pub(crate) const fn new(data: [UnsafeCell<T>; N]) -> Self {
+    pub(crate) const fn new(data: &'static PoolSlots<T, N>) -> Self {
         Self {
             inner: PoolInner::new(data),
             waiters: FairSemaphore::new(N),
@@ -334,7 +352,7 @@ where
 }
 
 // RxPool is only acquired by Link, so waiter is not needed
-pub(crate) struct RxPool<T, R: RawMutex, const N: usize> {
+pub(crate) struct RxPool<T: 'static, R: RawMutex, const N: usize> {
     inner: PoolInner<T, R, N>,
 }
 
@@ -343,7 +361,7 @@ where
     T: Reset + 'static,
     R: RawMutex + 'static,
 {
-    pub(crate) const fn new(data: [UnsafeCell<T>; N]) -> Self {
+    pub(crate) const fn new(data: &'static PoolSlots<T, N>) -> Self {
         Self {
             inner: PoolInner::new(data),
         }
@@ -572,7 +590,9 @@ macro_rules! static_pool {
     (
         $vis:vis $name:ident:
         $storage:ty,
-        init: $init:expr $(,)?
+        slot: $item:ty = $slot:expr,
+        size: $n:expr,
+        init: $init:path $(,)?
     ) => {
         $vis struct $name;
 
@@ -580,7 +600,12 @@ macro_rules! static_pool {
             type Storage = $storage;
 
             fn storage() -> &'static Self::Storage {
-                static STORAGE: $storage = $init;
+                // Separate from STORAGE so the zeroed slots stay in .bss.
+                static SLOTS: $crate::linkedlist::PoolSlots<$item, { $n }> =
+                    $crate::linkedlist::PoolSlots::new(
+                        [const { core::cell::UnsafeCell::new($slot) }; $n],
+                    );
+                static STORAGE: $storage = $init(&SLOTS);
 
                 &STORAGE
             }
