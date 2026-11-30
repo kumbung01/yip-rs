@@ -71,6 +71,12 @@ impl TxpowerState {
 use fixed::{FixedU32, types::extra::U10};
 type UScaled = FixedU32<U10>;
 
+// Exponential moving average weight for a new sample: 120/1024 ≈ 0.117.
+// With 10 fractional bits the raw bits are exactly the numerator.
+const RSSI_ALPHA: UScaled = UScaled::from_bits(120);
+const RSSI_ONE_MINUS_ALPHA: UScaled = UScaled::from_bits(1024 - 120);
+const _: () = assert!(UScaled::FRAC_NBITS == 10, "RSSI_ALPHA bits assume U10");
+
 pub struct RssiState {
     value: UScaled,
 }
@@ -90,11 +96,8 @@ impl RssiState {
         self.value = UScaled::from_num(RSSI_BASELINE);
     }
 
-    pub(crate) fn update(&mut self, sample: u8) -> bool {
+    pub(crate) fn update(&mut self, sample: u8) {
         let sample = UScaled::from_num(sample);
-        let alpha = UScaled::from_num(120) / UScaled::from_num(1024);
-        self.value = alpha * sample + (UScaled::from_num(1) - alpha) * self.value;
-
-        true
+        self.value = RSSI_ALPHA * sample + RSSI_ONE_MINUS_ALPHA * self.value;
     }
 }
