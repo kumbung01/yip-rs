@@ -44,11 +44,6 @@ pub(crate) fn register_egu(regs: pac::egu::Egu) {
     let _ = OUTER_EGU.init(regs);
 }
 
-pub(crate) fn enable_start() {
-    let outer_egu = OUTER_EGU.try_get().expect("outer egu not initialized");
-    Egu::enable_interrupt_regs(outer_egu, Trigger::Start);
-}
-
 pub(crate) fn trigger_start() {
     let outer_egu = OUTER_EGU.try_get().expect("outer egu not initialized");
     Egu::trigger_regs(outer_egu, Trigger::Start);

@@ -125,11 +125,6 @@ impl EguDriver for Nrf52Egu {
         }
     }
 
-    fn enable_interrupt_regs(regs: &pac::egu::Egu, trigger: Trigger) {
-        regs.intenset()
-            .write(|w| w.set_triggered(trigger.number(), true));
-    }
-
     fn trigger_regs(regs: &pac::egu::Egu, trigger: Trigger) {
         regs.tasks_trigger(trigger.number()).write_value(1);
     }

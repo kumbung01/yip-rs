@@ -16,6 +16,5 @@ pub(crate) trait EguDriver {
     fn clear_all(&mut self);
 
     // Session writers trigger the role from thread context without the device.
-    fn enable_interrupt_regs(regs: &Self::Registers, trigger: Self::Trigger);
     fn trigger_regs(regs: &Self::Registers, trigger: Self::Trigger);
 }

@@ -180,7 +180,6 @@ impl YipCentral {
 
         if let Some(trigger) = self.device.egu.get_and_clear_triggered() {
             match (self.state, trigger) {
-                (Idle, Start) => self.prepare_tx(),
                 (Tx, TimeslotEnd) => self.timeslot_end(),
                 _ => {}
             }

@@ -165,7 +165,6 @@ impl EguDriver for Egu {
     }
     fn clear_triggered(&mut self, _: egu::Trigger) {}
     fn clear_all(&mut self) {}
-    fn enable_interrupt_regs(_: &(), _: egu::Trigger) {}
     fn trigger_regs(_: &(), _: egu::Trigger) {}
 }
 

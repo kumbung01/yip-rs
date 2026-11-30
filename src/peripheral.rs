@@ -8,7 +8,7 @@ use crate::hardware::device::DeviceContext;
 use crate::hardware::egu::Trigger::{Start, TimeslotEnd};
 use crate::hardware::impl_yip_egu_handlers;
 use crate::session::YipSession;
-use crate::{config::*, enable_start};
+use crate::config::*;
 
 use crate::hop::get_channel;
 use crate::link::{Link, LinkState::*, LinkSubstate::*};
@@ -211,8 +211,6 @@ pub fn init(mut device: DeviceContext<YipInterruptHandler>, id: u8) -> YipSessio
         *cell.borrow_mut() = Some(role);
     });
 
-    enable_start();
-
     unsafe {
         // SAFETY: 생성자의 Binding으로 벡터를 검증했고,
         // stack 초기화와 ISR 등록이 완료됨.
@@ -347,7 +345,6 @@ impl YipPeripheral {
             #[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
             let phase = self.state;
             match (self.state, trigger) {
-                (Idle, Start) => self.start(),
                 (Syncing, TimeslotEnd) => self.sync_disabled(),
                 (HbWait, Start) => self.prepare_next_rx(),
                 (Rx, TimeslotEnd) => self.disabled_rx(),
