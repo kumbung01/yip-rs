@@ -28,8 +28,7 @@ pub(crate) const CHANNELS: u32 = 39; // 39 channels
 // timeslot constants
 pub(crate) const ISR_MARGIN_US: u32 = 20;
 pub(crate) const HEARTBEAT_DURATION_US: u32 = 500_000;
-pub(crate) const PERIPHEARL_SYNC_DURATION_US: u32 = 750_000;
-pub(crate) const PERIPHERAL_SYNC_TIMETOUT_US: u32 = 250_000;
+pub(crate) const PERIPHERAL_SYNC_TIMEOUT_US: u32 = 250_000;
 
 pub(crate) const TIMEOUT_MARGIN_US: u32 = 10;
 pub(crate) const TIMESLOT_MARGIN_US: u32 = 20;

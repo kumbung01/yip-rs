@@ -1,6 +1,6 @@
 use proc_macro::TokenStream;
 use quote::quote;
-use syn::{ItemFn, parse_macro_input, parse_quote};
+use syn::{parse_macro_input, parse_quote};
 
 /// Derives the crate's fixed-size, little-endian `crate::payload::Payload` codec.
 /// Struct fields must implement Payload. Enums must be fieldless and repr(u8).
@@ -125,32 +125,6 @@ fn expand_payload(input: syn::DeriveInput) -> syn::Result<proc_macro2::TokenStre
             }
         }
     })
-}
-
-#[proc_macro_attribute]
-pub fn measure_time(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    let mut function = parse_macro_input!(item as ItemFn);
-
-    if function.sig.asyncness.is_some() || function.sig.constness.is_some() {
-        return syn::Error::new_spanned(
-            &function.sig,
-            "measure_time supports synchronous, non-const functions only",
-        )
-        .to_compile_error()
-        .into();
-    }
-
-    let name = function.sig.ident.to_string();
-
-    function.block.stmts.insert(
-        0,
-        parse_quote! {
-            #[cfg(feature = "defmt")]
-            let _yip_measure_guard = crate::cyccnt::MeasureGuard::new(#name);
-        },
-    );
-
-    quote!(#function).into()
 }
 
 #[cfg(test)]

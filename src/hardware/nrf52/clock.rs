@@ -223,7 +223,7 @@ impl ClockDriver for Nrf52Clock {
 
         self.timer.cc(0).write(1);
 
-        let timeout = 1 + us_to_timer_ticks32(PERIPHERAL_SYNC_TIMETOUT_US);
+        let timeout = 1 + us_to_timer_ticks32(PERIPHERAL_SYNC_TIMEOUT_US);
         self.timer.cc(1).write(timeout);
     }
 

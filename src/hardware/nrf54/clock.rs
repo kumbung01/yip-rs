@@ -199,7 +199,7 @@ impl ClockDriver for Nrf54Clock {
             tx_ticks + rx_ticks + ACK_CHAIN_DELAY_TICKS + TIMEOUT_MARGIN_TIMER_TICKS;
         debug_assert!(
             timeout_ticks < us_to_timer_ticks32(YIP_SLOTSIZE_US as u32 - TIMESLOT_MARGIN_US),
-            "timetout_ticks: {}, slotsize timeout: {}",
+            "timeout_ticks: {}, slotsize timeout: {}",
             timeout_ticks,
             us_to_timer_ticks32(YIP_SLOTSIZE_US as u32 - TIMESLOT_MARGIN_US)
         );
@@ -309,7 +309,7 @@ impl ClockDriver for Nrf54Clock {
         self.timer.stop();
         self.timer.clear();
         self.timer.cc(2).write(0);
-        let timeout = us_to_timer_ticks32(PERIPHERAL_SYNC_TIMETOUT_US);
+        let timeout = us_to_timer_ticks32(PERIPHERAL_SYNC_TIMEOUT_US);
         self.timer.cc(1).write(timeout);
         self.ts = Timestamp::from_num(at);
         self.grtc.set_compare(at);

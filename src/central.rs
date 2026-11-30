@@ -409,10 +409,6 @@ impl YipCentral {
 
         if !events.crc_ok {
             if matches!(link.state, Connected(..)) {
-                if link.current_tx.is_some() {
-                    link.tx_attempts += 1;
-                }
-
                 if alive.is_timeout(ctx.refslot) {
                     link.set_state(Disconnected, &ep.rx);
                     link_diagnostic!(
@@ -571,12 +567,10 @@ impl YipCentral {
             let tx_failed = buf.pdu1.nesn() == link.sn;
 
             if tx_failed {
-                link.tx_attempts += 1;
                 break 'tx_commit;
             }
 
             link.sn = !link.sn;
-            link.tx_attempts = 0;
 
             if *pkind == PacketKind::Data {
                 let tx_packet = link
