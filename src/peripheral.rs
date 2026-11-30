@@ -565,6 +565,7 @@ impl YipPeripheral {
         self.timing.slot_now = ctx.refslot.wrapping_add(loop_diff * ctx.pipes as u32);
         let channel = get_channel(self.timing.slot_now);
         radio.set_channel(channel);
+        radio.set_tx_power(self.slot.tx_power.get());
 
         unsafe {
             radio.set_packetptr(self.rxbuf.as_mut_ptr());
@@ -809,9 +810,6 @@ impl YipPeripheral {
             }
 
             link.tx_attempts = link.tx_attempts.saturating_add(1);
-            if link.tx_attempts & 3 == 3 {
-                self.slot.tx_power.raise();
-            }
 
             // Preserve the pending SN and payload, even for an empty heartbeat.
             // Queued data must not replace a heartbeat central may already have received.
@@ -882,16 +880,14 @@ impl YipPeripheral {
             self.idle_heartbeats = self.idle_heartbeats.saturating_add(1);
         }
 
-        if self.slot.tx_power.update(header.rssi) {
-            radio.set_tx_power(self.slot.tx_power.get());
-        }
-
         if self.slot.pkind == PacketKind::Empty && empty_rx {
             // Delivery is confirmed and this downlink has nothing to acknowledge.
             // RX DISABLED already started TX ramp-up; disarm TXEN routes before
             // explicitly disabling the radio instead of sending another empty ACK.
             ppi.disable();
             radio.disable();
+            // An ACK-only Empty is never a failed TX; applied in prepare_next_rx.
+            self.slot.tx_power.update(header.rssi);
             if clock.update_sync(tm) == UpdateResult::Updated {
                 ctx.refslot = tm.slot_now;
             }
@@ -934,6 +930,15 @@ impl YipPeripheral {
         embassy_nrf::pac::RADIO.events_end().write_value(0);
         ppi.configure_peripheral_tx_ack(egu);
         egu.select_interrupt(TimeslotEnd);
+
+        // The register is written in prepare_next_rx, while the radio is disabled.
+        if tx_failed {
+            if link.tx_attempts & 3 == 3 {
+                self.slot.tx_power.raise();
+            }
+        } else {
+            self.slot.tx_power.update(header.rssi);
+        }
 
         #[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
         let ack_cycles = cortex_m::peripheral::DWT::cycle_count().wrapping_sub(ack_started);

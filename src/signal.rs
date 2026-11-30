@@ -28,7 +28,7 @@ impl TxpowerState {
         self.direction = 0;
     }
 
-    pub(crate) fn update(&mut self, rssi: u8) -> bool {
+    pub(crate) fn update(&mut self, rssi: u8) {
         let diff = i16::from(rssi) - i16::from(RSSI_BASELINE);
 
         let direction: i8 = if diff > RSSI_DIFF_THRESHOLD_UP {
@@ -38,7 +38,7 @@ impl TxpowerState {
         } else {
             self.settle_count = 0;
             self.direction = 0;
-            return false;
+            return;
         };
 
         if direction != self.direction {
@@ -49,20 +49,16 @@ impl TxpowerState {
         self.settle_count = self.settle_count.saturating_add(1);
 
         if self.settle_count < TX_POWER_SAMPLE_CNT {
-            return false;
+            return;
         }
 
         self.settle_count = 0;
 
-        let next = if direction > 0 {
+        self.index = if direction > 0 {
             (self.index + 1).min(TX_POWER.len() - 1)
         } else {
             self.index.saturating_sub(1)
         };
-
-        let changed = next != self.index;
-        self.index = next;
-        changed
     }
 
     pub(crate) fn raise(&mut self) {
