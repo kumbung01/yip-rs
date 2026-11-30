@@ -33,7 +33,7 @@ From `C:\git\rust\yip-rs`:
 
 ```powershell
 cargo build --manifest-path firmware/nrf54-clock-sample/Cargo.toml --release --target thumbv8m.main-none-eabihf
-probe-rs run --chip nRF54LM20A --probe 1366:1068:001051865026 --no-location firmware/nrf54-clock-sample/target/thumbv8m.main-none-eabihf/release/nrf54-clock-sample
+probe-rs run --chip nRF54LM20A --probe 1366:1068:001051865026 --disable-double-buffering --verify --no-location firmware/nrf54-clock-sample/target/thumbv8m.main-none-eabihf/release/nrf54-clock-sample
 ```
 
 The probe serial is the nRF54 probe configured in this repository. The run command
