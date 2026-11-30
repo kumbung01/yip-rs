@@ -11,6 +11,8 @@ pub(crate) trait EguDriver {
     fn select_interrupt(&mut self, trigger: Self::Trigger);
     /// Take the enabled trigger if it fired, disabling its interrupt.
     fn get_and_clear_triggered(&mut self) -> Option<Self::Trigger>;
+    /// Clear a latched event without changing its interrupt enable.
+    fn clear_triggered(&mut self, trigger: Self::Trigger);
     fn clear_all(&mut self);
 
     // Session writers trigger the role from thread context without the device.

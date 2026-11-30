@@ -34,10 +34,6 @@ impl Nrf52Egu {
             .intenclr()
             .write(|w| w.set_triggered(trigger.number(), true));
     }
-
-    fn clear_triggered(&self, trigger: Trigger) {
-        self.regs.events_triggered(trigger.number()).write_value(0);
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -116,6 +112,10 @@ impl EguDriver for Nrf52Egu {
         self.clear_triggered(trigger);
 
         Some(trigger)
+    }
+
+    fn clear_triggered(&mut self, trigger: Trigger) {
+        self.regs.events_triggered(trigger.number()).write_value(0);
     }
 
     fn clear_all(&mut self) {

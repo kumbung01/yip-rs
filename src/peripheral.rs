@@ -522,6 +522,15 @@ impl YipPeripheral {
     }
 
     fn wait_next_hb(&mut self) {
+        // Clear before checking: a write racing this check re-latches Start
+        // and still wakes HbWait, while a write already sent cannot cause an
+        // extra RX window.
+        self.device.egu.clear_triggered(Start);
+        if CHANNELS.link_ep(0).tx.queue.size() > 0 {
+            self.prepare_next_rx();
+            return;
+        }
+
         let DeviceContext {
             clock, ppi, egu, ..
         } = &mut self.device;
