@@ -501,8 +501,10 @@ impl YipPeripheral {
         ctx.refslot = sync_packet.refslot;
         self.sync_epoch = sync_packet.epoch;
 
-        self.slot.link.sn = rxbuf.pdu1.sn();
-        self.slot.link.nesn = rxbuf.pdu1.nesn();
+        // Adopt central's numbering from the peer's side: our next SN is the one
+        // central expects (its NESN), and we expect central's current SN.
+        self.slot.link.sn = rxbuf.pdu1.nesn();
+        self.slot.link.nesn = rxbuf.pdu1.sn();
         self.slot.last_retry.set_limit(ctx.slot_ticks);
         self.slot.pkind = PacketKind::Empty;
 

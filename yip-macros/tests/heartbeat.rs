@@ -109,6 +109,16 @@ mod central {
             CHANNELS.link_ep(0).clear();
             self.prepare_tx();
         }
+        /// Disconnected central whose Sync carries the given SN/NESN.
+        pub fn sync_with(&mut self, sn: bool, nesn: bool) {
+            self.slots[0].link.reset();
+            self.slots[0].link.sn = sn;
+            self.slots[0].link.nesn = nesn;
+            self.prepare_tx();
+        }
+        pub fn seq(&self) -> (bool, bool) {
+            (self.slots[0].link.sn, self.slots[0].link.nesn)
+        }
         /// Central has not accepted the peripheral yet: Sync with the same epoch.
         pub fn handshake(&mut self) {
             self.slots[0].link.reset();
@@ -172,6 +182,19 @@ mod peripheral {
         }
         pub fn has_pending_tx(&self) -> bool {
             self.slot.link.current_tx.is_some()
+        }
+        /// Scan-window reception of `packet`, as on a fresh start.
+        pub fn sync_from(&mut self, packet: &[u8]) {
+            self.slot.link.reset();
+            self.state = PeripheralState::Syncing;
+            unsafe {
+                self.device.radio.set_packetptr(self.rxbuf.as_mut_ptr());
+            }
+            self.device.radio.receive(Some(packet));
+            self.sync_disabled();
+        }
+        pub fn seq(&self) -> (bool, bool) {
+            (self.slot.link.sn, self.slot.link.nesn)
         }
         pub fn scanning(&self) -> bool {
             self.state == PeripheralState::Syncing
@@ -540,4 +563,37 @@ fn peripheral_stop_replaces_unread_connected_with_disconnect() {
     assert_eq!(take_event(&ep), None, "the stale Connected must not survive stop()");
     p.stop();
     assert_eq!(take_event(&ep), None, "stopping again reports nothing");
+}
+
+#[test]
+fn sync_adopts_central_numbers_from_the_peers_point_of_view() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut c, mut p) = (
+        YipCentral::test_peer(false),
+        YipPeripheral::test_peer(false),
+    );
+    // Sync from a central with different SN and NESN.
+    c.sync_with(true, false);
+    p.sync_from(&c.poll());
+    assert_eq!(
+        p.seq(),
+        (false, true),
+        "peripheral SN = central NESN, peripheral NESN = central SN"
+    );
+
+    // The first uplink after sync carries data; it must reach the central once.
+    let [ep] = YipPeripheral::session_endpoints();
+    enqueue(ep, &[1, 2, 3]);
+    let [ep] = YipCentral::session_endpoints::<1>();
+    enqueue(ep, &[7, 8]);
+    for _ in 0..6 {
+        exchange(&mut c, &mut p, true, true, false);
+    }
+    assert!(c.connected());
+    let [ep] = YipCentral::session_endpoints::<1>();
+    assert_eq!(ep.rx.try_receive().unwrap().as_ref(), &[1, 2, 3]);
+    assert!(ep.rx.try_receive().is_none());
+    let [ep] = YipPeripheral::session_endpoints();
+    assert_eq!(ep.rx.try_receive().unwrap().as_ref(), &[7, 8]);
+    assert!(ep.rx.try_receive().is_none());
 }
