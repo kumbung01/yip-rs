@@ -163,6 +163,13 @@ impl ClockDriver for Nrf52Clock {
         // Cover one RTC tick of quantization, then retain the 25% startup margin.
         let elapsed_ticks = rtc_elapsed(self.rtc.read(), started_at) + 1;
         self.hfclk_startup_rtc_ticks = elapsed_ticks + elapsed_ticks.div_ceil(4);
+        #[cfg(feature = "defmt")]
+        defmt::info!(
+            "HFXO cold start ~{} us ({} RTC ticks, +1 quantization); scheduled margin {} us",
+            elapsed_ticks as u64 * 1_000_000 / RTC_TICK_HZ as u64,
+            elapsed_ticks,
+            self.hfclk_startup_rtc_ticks as u64 * 1_000_000 / RTC_TICK_HZ as u64
+        );
         self.rtc.disable();
         self.rtc.clear();
         if !self.hfclk_requested {
@@ -306,8 +313,11 @@ impl ClockDriver for Nrf52Clock {
         let timer_cc = self.ratio.fraction_to_timer(start.to_bits() as u32).max(1);
         self.timer.cc(0).write(timer_cc);
 
+        // Address deadline: the latest ADDRESS of a packet that left on time.
+        // A matched ADDRESS stops TIMER (see `configure_rx`), and the radio
+        // then always finishes the packet with CRCOK or CRCERROR, so the
+        // window does not need to cover the packet's airtime.
         let timeout = ADDR_DELAY_TICKS
-            + PACKETBUF_AIRTIME_TICKS
             + TIMEOUT_MARGIN_TIMER_TICKS
             + us_to_timer_ticks64(2 * rx_margin_us) as u32;
         self.timer.cc(1).write(timer_cc + timeout);

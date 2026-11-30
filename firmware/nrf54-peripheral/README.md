@@ -54,3 +54,12 @@ scheduling uses the shared 30 us base margin plus 70 ppm elapsed
 clock budget, and opens the receive window early for the predicted packet.
 
 Firmware build/link checks do not verify physical radio or ACK timing.
+
+## RX-on time measurement
+
+`--features rx-time-measure` starts without a button and logs hardware-measured
+receiver time every 100 ms. TIMER20 runs from RADIO RXREADY to DISABLED and
+TIMER21 counts RX windows; the RADIO-domain events reach them through PPIB11/21
+channels 1-2 (DPPIC10 channel 11, DPPIC20 channels 1-2). DISABLED is taken from
+YIP's connected-mode DPPI channel 4, so readings are valid while connected.
+Flash with `--disable-double-buffering --verify`.

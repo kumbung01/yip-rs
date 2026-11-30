@@ -399,7 +399,14 @@ impl PpiDriver for Nrf52Ppi {
             Some(group_enable),
         );
         self.connect(RX_ENABLE, timer.events_compare(0), radio.tasks_rxen(), None);
-        self.connect(RX_ADDRESS, radio.events_address(), timer.tasks_capture(2), None);
+        // radio.address -> (timer.cap2, timer.stop): a matched address disarms
+        // the CC1 address deadline. Capture and stop see the same count.
+        self.connect(
+            RX_ADDRESS,
+            radio.events_address(),
+            timer.tasks_capture(2),
+            Some(timer.tasks_stop()),
+        );
 
         // (timer.comp1 || radio.crcerror) -> (egu.trigger(timeslot_end), group.dis)
         self.connect(

@@ -21,6 +21,9 @@ defmt-rtt = { version = "1", features = ["disable-blocking-mode"] }
 [features]
 # Automatic start and periodic traffic for an attached DK/RTT test.
 radio-smoke-test = []
+# Log hardware-measured RADIO RX-on time (RXREADY -> DISABLED) every 100 ms.
+# Uses TIMER3, TIMER4 and PPI channels 18-19, which YIP does not own.
+rx-time-measure = []
 
 [profile.dev]
 opt-level = 2

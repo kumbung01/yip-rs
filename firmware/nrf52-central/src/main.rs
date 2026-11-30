@@ -104,7 +104,11 @@ async fn session_task(session: YipSession, id: usize) {
                 defmt::info!("id {} disconnected", id);
             }
             Either::Second(YipEvent::Packet(packet)) => {
-                drop(packet);
+                let data = packet.as_slice();
+                let value = data
+                    .get(..4)
+                    .map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+                defmt::info!("id {} rx {} bytes value {}", id, data.len(), value);
             }
         }
     }

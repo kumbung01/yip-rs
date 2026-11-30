@@ -255,6 +255,12 @@ impl ClockDriver for Nrf54Clock {
         // Cover one GRTC tick of quantization, then retain the 25% startup margin.
         let elapsed_us = (now() - started_at) as u32 + 1;
         self.hfclk_startup_us = elapsed_us + elapsed_us.div_ceil(4);
+        #[cfg(feature = "defmt")]
+        defmt::info!(
+            "HFXO cold start to XOTUNED {} us (+1 quantization); scheduled margin {} us",
+            elapsed_us,
+            self.hfclk_startup_us
+        );
         if !self.hfclk_requested {
             clock.tasks_xostop().write_value(1);
             clock.tasks_pllstop().write_value(1);
@@ -380,8 +386,17 @@ impl ClockDriver for Nrf54Clock {
             }
             return Err(());
         };
+        // Address deadline: a matched RXADDRESS stops TIMER10 (see
+        // `configure_rx`) and the radio then always ends the packet with CRCOK
+        // or CRCERROR. timing-diagnostics needs TIMER10 running for its
+        // completion-latency captures, so it keeps the full-packet deadline.
+        let packet_airtime = if cfg!(feature = "timing-diagnostics") {
+            PACKETBUF_AIRTIME_TICKS
+        } else {
+            0
+        };
         let timeout = ADDR_DELAY_TICKS
-            + PACKETBUF_AIRTIME_TICKS
+            + packet_airtime
             + TIMEOUT_MARGIN_TIMER_TICKS
             + us_to_timer_ticks32(2 * rx_margin_us);
         self.timer.cc(2).write(0);

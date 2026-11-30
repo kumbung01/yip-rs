@@ -44,6 +44,14 @@ async fn main(spawner: Spawner) {
     );
 
     let session = yip::peripheral::init(device, PERIPHERAL_ID);
+
+    #[cfg(feature = "rx-time-measure")]
+    {
+        // Reserve the resources the meter drives through the PAC.
+        let _reserved = (p.TIMER3, p.TIMER4, p.PPI_CH18, p.PPI_CH19);
+        rx_meter::install();
+        spawner.spawn(rx_meter::report().unwrap());
+    }
     // nRF52840 DK button pins, active-low with pull-ups.
     let b1 = Input::new(p.P0_11, Pull::Up);
     let b2 = Input::new(p.P0_12, Pull::Up);
@@ -190,6 +198,64 @@ async fn gpio_task(
             3 => b3.wait_for_high().await,
             4 => b4.wait_for_high().await,
             _ => unreachable!(),
+        }
+    }
+}
+
+#[cfg(feature = "rx-time-measure")]
+mod rx_meter {
+    use embassy_nrf::pac::{self, timer::vals};
+    use embassy_time::{Duration, Instant, Ticker};
+
+    // TIMER3 accumulates microseconds while the receiver is listening:
+    // RXREADY starts it, DISABLED stops it. TIMER4 counts RX windows.
+    const ON: pac::timer::Timer = pac::TIMER3;
+    const WINDOWS: pac::timer::Timer = pac::TIMER4;
+
+    pub fn install() {
+        let radio = pac::RADIO;
+        ON.mode().write(|w| w.set_mode(vals::Mode::Timer));
+        ON.bitmode().write(|w| w.set_bitmode(vals::Bitmode::_32bit));
+        ON.prescaler().write(|w| w.set_prescaler(4)); // 16 MHz / 16 = 1 MHz
+        ON.tasks_clear().write_value(1);
+        WINDOWS.mode().write(|w| w.set_mode(vals::Mode::LowPowerCounter));
+        WINDOWS.bitmode().write(|w| w.set_bitmode(vals::Bitmode::_32bit));
+        WINDOWS.tasks_clear().write_value(1);
+        WINDOWS.tasks_start().write_value(1);
+
+        let ppi = pac::PPI;
+        ppi.ch(18).eep().write_value(radio.events_rxready().as_ptr() as u32);
+        ppi.ch(18).tep().write_value(ON.tasks_start().as_ptr() as u32);
+        ppi.fork(18).tep().write_value(WINDOWS.tasks_count().as_ptr() as u32);
+        ppi.ch(19).eep().write_value(radio.events_disabled().as_ptr() as u32);
+        ppi.ch(19).tep().write_value(ON.tasks_stop().as_ptr() as u32);
+        ppi.chenset().write_value(pac::ppi::regs::Chen((1 << 18) | (1 << 19)));
+    }
+
+    fn read() -> (u32, u32) {
+        ON.tasks_capture(0).write_value(1);
+        WINDOWS.tasks_capture(0).write_value(1);
+        (ON.cc(0).read(), WINDOWS.cc(0).read())
+    }
+
+    #[embassy_executor::task]
+    pub async fn report() {
+        let mut ticker = Ticker::every(Duration::from_millis(100));
+        let (mut last_on, mut last_windows) = read();
+        loop {
+            ticker.next().await;
+            let (on, windows) = read();
+            let (d_on, d_windows) = (on.wrapping_sub(last_on), windows.wrapping_sub(last_windows));
+            (last_on, last_windows) = (on, windows);
+            if d_windows > 0 {
+                defmt::info!(
+                    "RXMETER t_ms={} windows={} rx_on_us={} avg_us={}",
+                    Instant::now().as_millis(),
+                    d_windows,
+                    d_on,
+                    d_on / d_windows
+                );
+            }
         }
     }
 }

@@ -18,6 +18,12 @@ cortex-m-rt = "0.7.5"
 defmt = "1"
 defmt-rtt = { version = "1", features = ["disable-blocking-mode"] }
 
+[features]
+# Start without a button and log hardware-measured RADIO RX-on time
+# (RXREADY -> DISABLED) every 100 ms. Uses TIMER20/21, DPPIC10 channel 11,
+# DPPIC20 channels 1-2 and PPIB11/21 channels 1-2, none of which YIP owns.
+rx-time-measure = []
+
 [profile.dev]
 opt-level = 2
 

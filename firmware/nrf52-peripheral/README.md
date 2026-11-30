@@ -55,3 +55,10 @@ This starts peripheral ID 0 automatically and triggers thirty 200-byte sends
 at two-second intervals, then remains connected. While scanning, only the latest
 pending send is retained; an initial send is also pending at startup. Default
 builds retain button-triggered behavior. The RTC timestamp representation above is specific to nRF52.
+
+## RX-on time measurement
+
+`--features rx-time-measure` logs hardware-measured receiver time every 100 ms:
+TIMER3 runs from RADIO RXREADY to DISABLED and TIMER4 counts RX windows, both
+through PPI channels 18-19. YIP does not own these resources. Each line reports
+`windows`, total `rx_on_us` and `avg_us`; ramp-up before RXREADY is excluded.

@@ -408,10 +408,16 @@ impl PpiDriver for Nrf54Ppi {
                 egu.subscribe_trigger(Trigger::Rx(Rx::Rxen).number()),
             ],
         );
+        // RXADDRESS -> (capture 2, stop): a matched address disarms the CC1
+        // address deadline. Capture and stop see the same count.
         Self::connect(
             self.radio_channels.channel(1),
             &[radio.publish_rxaddress()],
-            &[timer.subscribe_capture(2)],
+            &[
+                timer.subscribe_capture(2),
+                #[cfg(not(feature = "timing-diagnostics"))]
+                timer.subscribe_stop(),
+            ],
         );
         // Errors must disarm automatic TXEN before forwarding completion.
         Self::connect(

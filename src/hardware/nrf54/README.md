@@ -84,7 +84,7 @@ Channel numbers below are array positions, not hardware channel IDs.
 | Channel | Publishers | Subscribers |
 | --- | --- | --- |
 | 0 | GRTC through PPIB | EGU HbWait::Wake, Rx::Rxen |
-| 1 | RXADDRESS | TIMER capture 2 |
+| 1 | RXADDRESS | TIMER capture 2, TIMER STOP |
 | 2 | TIMER compare 1, CRCERROR | error group DIS, EGU Rx::Failure |
 | 3 | CRCOK, EGU Rx::Failure | RADIO DISABLE, EGU Rx::Done, completion group DIS |
 | 4 | DISABLED | EGU Rx::Disabled, TxAck::Disabled |
@@ -121,9 +121,16 @@ Connected RX uses RXREADY_START, with READY_START off.
 
 Scan/sync uses a separate graph, with GRTC -> EGU Rx::Rxen -> RXEN/TIMER START
 and completion on DISABLED. Peripheral TIMER CC1 compare uses STOP/CLEAR
-shorts instead of completion-channel STOP/CLEAR subscriptions. On early CRCOK
-or CRCERROR, the timer continues until CC1 or the next RX setup, which explicitly
-stops and clears it. CC2 ADDRESS capture remains available for sync processing.
+shorts instead of completion-channel STOP/CLEAR subscriptions.
+
+Connected RX ends at an address deadline, not a full-packet deadline: CC1 is
+the latest RXADDRESS of a packet sent on time (address delay, base margin and
+both clock budgets). A matched RXADDRESS stops TIMER through channel 1, so CC1
+cannot fire mid-packet, and the radio always finishes the packet with CRCOK or
+CRCERROR. A missed window therefore closes one packet airtime earlier. The next
+RX setup explicitly stops and clears the timer. CC2 ADDRESS capture remains
+available for sync processing. `timing-diagnostics` keeps TIMER running for its
+completion-latency captures and so keeps the full-packet deadline.
 Central retains its existing CC0/DPPI timer cleanup. Scan and central retain READY_START. Switching
 between sync and connected mode rewires endpoints with all owned channels off.
 The added EGU hops change hardware propagation delay; board verification is
