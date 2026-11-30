@@ -7,14 +7,13 @@ use crate::packetbuffer::PacketBuffer;
 
 #[derive(PartialEq, Eq)]
 pub(crate) enum UpdateResult {
-    Skipped,
     Updated,
     Failed,
 }
 
 // Yip limits
 pub(crate) const YIP_MAX_LINK_COUNT: usize = 7;
-pub(crate) const YIP_POOL_SIZE: usize = 8;
+pub(crate) const YIP_POOL_SIZE: usize = 16;
 
 // Yip configs
 pub(crate) const YIP_SLOTSIZE_US: u64 = if cfg!(feature = "350us-experimental") {
@@ -25,8 +24,6 @@ pub(crate) const YIP_SLOTSIZE_US: u64 = if cfg!(feature = "350us-experimental") 
 pub(crate) const YIP_PACKET_SIZE: usize = 251;
 pub(crate) const YIP_SUB_PACKET_SIZE: usize = 18;
 pub(crate) const CHANNELS: u32 = 39; // 39 channels
-// 250 us over the 500 ms heartbeat interval corresponds to 500 ppm.
-pub(crate) const DRIFT_LIMIT_US: u32 = 250;
 
 // timeslot constants
 pub(crate) const ISR_MARGIN_US: u32 = 20;
@@ -36,7 +33,13 @@ pub(crate) const PERIPHERAL_SYNC_TIMETOUT_US: u32 = 250_000;
 
 pub(crate) const TIMEOUT_MARGIN_US: u32 = 10;
 pub(crate) const TIMESLOT_MARGIN_US: u32 = 20;
-pub(crate) const RX_WINDOW_MARGIN_US: u32 = 10;
+
+// Conservative crystal budget, including temperature/load/aging as appropriate
+// for the board. Keep the nominal-clock budget even after startup calibration.
+pub(crate) const PERIPHERAL_LFCLK_PPM: u32 = 50;
+pub(crate) const CENTRAL_SCHEDULE_PPM: u32 = 20;
+pub(crate) const RELATIVE_CLOCK_PPM: u32 = PERIPHERAL_LFCLK_PPM + CENTRAL_SCHEDULE_PPM;
+pub(crate) const BASE_RX_MARGIN_US: u32 = 30;
 
 pub(crate) const TIMEOUT_LIMIT_US_CENTRAL: u32 = 1000_000;
 pub(crate) const TIMEOUT_LIMIT_US_PERIPHERAL: u32 = 500_000;
@@ -69,13 +72,9 @@ pub(crate) const RADIO_ADDR_PREFIX_1: [u8; 4] = [0xC5, 0xC6, 0xC7, 0xC8];
 pub(crate) const RADIO_ADDR_BASE_0: [u8; 4] = [0xE7, 0xE7, 0xE7, 0xE7];
 pub(crate) const RADIO_ADDR_BASE_1: [u8; 4] = [0xC2, 0xC2, 0xC2, 0xC2];
 
-// scale between timer and rtc.
-#[cfg(feature = "nrf52840")]
-pub(crate) const TIMER_TICK_SCALED: u32 = 16_384 / TIMER_TICKS_PER_US;
-
 // timer configs
 pub(crate) const TIMER_BITMODE: timervals::Bitmode = timervals::Bitmode::_32bit;
-pub(crate) const TIMER_FREQUENCY_MODE: Frequency = Frequency::F16MHz;
+pub(crate) const TIMER_FREQUENCY_MODE: Frequency = Frequency::F1MHz;
 
 // rtc configs
 #[cfg(feature = "nrf52840")]
@@ -91,14 +90,14 @@ pub(crate) const TX_POWER_SAMPLE_CNT: u8 = 8;
 
 // constants for peripherals
 
-// RTC CC has to be set at least 3 ticks before triggered.
+// Reserve 3 RTC ticks before compare.
 #[cfg(feature = "nrf52840")]
 const RTC_COMPARE_MARGIN_TICKS: u32 = 3;
 
 // radio derived constants
 #[cfg(feature = "nrf52840")]
 pub(crate) const RADIO_MARGIN_RTC_TICKS: u32 = {
-    let ticks = us_to_rtc_ticks(ISR_MARGIN_US);
+    let ticks = us_to_rtc_ticks(ISR_MARGIN_US) as u32;
     if ticks < RTC_COMPARE_MARGIN_TICKS {
         RTC_COMPARE_MARGIN_TICKS
     } else {
@@ -188,12 +187,16 @@ pub(crate) const PACKETBUF_AIRTIME_TICKS: u32 =
 // helper functions
 #[inline]
 #[cfg(feature = "nrf52840")]
-pub(crate) const fn us_to_rtc_ticks(us: u32) -> u32 {
-    (us * RTC_TICK_HZ).div_ceil(1_000_000)
+pub(crate) const fn us_to_rtc_ticks(us: u32) -> u64 {
+    (us as u64 * RTC_TICK_HZ as u64).div_ceil(1_000_000)
 }
 
 pub(crate) const fn us_to_timer_ticks64(us: u32) -> u64 {
     us as u64 * TIMER_TICKS_PER_US as u64
+}
+
+pub(crate) const fn us_to_timer_ticks32(us: u32) -> u32 {
+    us * TIMER_TICKS_PER_US
 }
 
 #[cfg(feature = "nrf52840")]
@@ -229,4 +232,13 @@ macro_rules! error {
         #[cfg(feature = "log")]
         log::error!($($arg)*);
     };
+}
+
+macro_rules! link_diagnostic {
+    ($($arg:tt)*) => {{
+        #[cfg(all(feature = "link-diagnostics", feature = "defmt"))]
+        defmt::info!($($arg)*);
+        #[cfg(all(feature = "link-diagnostics", feature = "log"))]
+        log::info!($($arg)*);
+    }};
 }

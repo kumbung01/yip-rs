@@ -13,10 +13,10 @@ cortex-m = "0.7"
 defmt = { version = "1", optional = true }
 log = { version = "0.4", optional = true }
 
-embassy-time = { git = "https://github.com/embassy-rs/embassy.git", branch = "main" }
-embassy-sync = { git = "https://github.com/embassy-rs/embassy.git", branch = "main" }
-embassy-futures = { git = "https://github.com/embassy-rs/embassy.git", branch = "main" }
-embassy-nrf = { git = "https://github.com/embassy-rs/embassy.git", branch = "main", features = [
+embassy-time = { version = "0.5" }
+embassy-sync = { version = "0.8" }
+embassy-futures = { version = "0.1" }
+embassy-nrf = { version = "0.11", features = [
     "gpiote",
     "unstable-pac",
     "time",
@@ -29,7 +29,7 @@ static_cell = "2.1"
 paste = "1.0"
 
 [dev-dependencies]
-embassy-executor = { git = "https://github.com/embassy-rs/embassy.git", branch = "main", features = [
+embassy-executor = { version = "0.10", features = [
     "platform-cortex-m",
     "executor-thread",
 ] }
@@ -44,6 +44,19 @@ default = ["nrf52840"]
 # Experimental wire configuration: 350 us slots and a 3-byte base address.
 # Enable on both central and peripheral; default is 500 us / 4-byte base.
 350us-experimental = []
+# nRF52 USB needs the external high-frequency clock even between radio slots.
+nrf52-keep-hfclk = []
+# Opt-in transition diagnostics; no per-packet logging.
+link-diagnostics = []
+# Per-window peripheral RX diagnostics, emitted after ACK setup or retry scheduling.
+rx-slot-diagnostics = ["link-diagnostics"]
+# ACK completion flags and nRF52 central hardware capture diagnostics.
+ack-diagnostics = ["rx-slot-diagnostics"]
+# Optional CPU cycle measurements for peripheral interrupt handlers.
+timing-diagnostics = []
+# RAM-only 500 ms peripheral retry counters.
+retry-diagnostics = []
+ack-diagnostics-id1 = ["ack-diagnostics"]
 
 nrf52840 = ["embassy-nrf/nrf52840"]
 nrf54lm20 = [
@@ -63,7 +76,7 @@ opt-level = 2
 debug = 2
 
 
-[patch."https://github.com/embassy-rs/embassy.git"]
+[patch.crates-io]
 embassy-nrf = { path = "C:/git/rust/embassy/embassy-nrf" }
 embassy-time = { path = "C:/git/rust/embassy/embassy-time" }
 embassy-sync = { path = "C:/git/rust/embassy/embassy-sync" }

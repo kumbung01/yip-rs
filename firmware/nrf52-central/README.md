@@ -7,7 +7,7 @@ For the nice!nano UF2 bootloader layout, use [central2](../central2/README.md).
 received packets are logged through defmt RTT.
 
 - RADIO, TIMER2, RTC2, EGU2/SWI2.
-- PPI channels 0..7 and group 0.
+- PPI channels 0..11 and group 0.
 - DK buttons: P0.11, P0.12, P0.24, P0.25, active-low with pull-ups.
 - External HF/LF crystals.
 

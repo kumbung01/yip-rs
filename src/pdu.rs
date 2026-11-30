@@ -48,7 +48,10 @@ pub(crate) enum PacketType {
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub(crate) enum PacketKind {
+    // ACK-only response; does not require another confirmation.
     Empty,
+    // Numbered empty uplink; keep polling until central acknowledges its SN.
+    Heartbeat,
     Data,
     Control,
 }

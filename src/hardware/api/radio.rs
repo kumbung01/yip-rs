@@ -6,6 +6,10 @@ pub(crate) struct RadioEvents {
     pub disabled: bool,
     pub txready: bool,
     pub rxready: bool,
+    #[cfg(feature = "ack-diagnostics")]
+    pub crc_error: bool,
+    #[cfg(feature = "ack-diagnostics")]
+    pub end: bool,
 }
 
 /// Required hardware API. Every chip backend must implement all methods.

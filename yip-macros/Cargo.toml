@@ -10,3 +10,10 @@ proc-macro = true
 syn = { version = "2", features = ["full"] }
 quote = "1"
 proc-macro2 = "1"
+
+[dev-dependencies]
+fixed = "1.28.0"
+embassy-sync = { path = "../../embassy/embassy-sync" }
+critical-section = { version = "1", features = ["std"] }
+nonmax = { version = "0.5.5", default-features = false }
+bitfield-struct = "0.13"

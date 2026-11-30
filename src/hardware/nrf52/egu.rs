@@ -24,9 +24,45 @@ impl Nrf52Egu {
             regs,
         }
     }
+
+    pub(crate) fn regs(&self) -> pac::egu::Egu {
+        self.regs
+    }
+
+    fn disable_interrupt(&self, trigger: Trigger) {
+        self.regs
+            .intenclr()
+            .write(|w| w.set_triggered(trigger.number(), true));
+    }
+
+    fn clear_triggered(&self, trigger: Trigger) {
+        self.regs.events_triggered(trigger.number()).write_value(0);
+    }
 }
 
-pub(crate) use crate::hardware::api::egu::Trigger;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub(crate) enum Trigger {
+    TimeslotEnd = 0,
+    Start = 1,
+    /// ACK START fallback relay; its interrupt is never enabled.
+    AckStart = 3,
+}
+
+impl Trigger {
+    const ALL: &'static [Self] = &[Self::TimeslotEnd, Self::Start, Self::AckStart];
+
+    pub(crate) const fn number(self) -> usize {
+        self as usize
+    }
+
+    fn from_index(index: usize) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|trigger| trigger.number() == index)
+    }
+}
 
 pub trait Nrf52EguInstance: Instance {
     fn regs() -> pac::egu::Egu;
@@ -59,67 +95,22 @@ pub(crate) use impl_yip_egu_handlers;
 
 impl EguDriver for Nrf52Egu {
     type Registers = pac::egu::Egu;
-
-    fn regs(&self) -> pac::egu::Egu {
-        self.regs
-    }
+    type Trigger = Trigger;
 
     fn irq(&self) -> interrupt::Interrupt {
         self.irq
     }
 
-    fn enable_interrupt_regs(regs: &pac::egu::Egu, trigger: Trigger) {
-        regs.intenset()
-            .write(|w| w.set_triggered(trigger.number(), true));
-    }
-
-    fn disable_interrupt_regs(regs: &pac::egu::Egu, trigger: Trigger) {
-        regs.intenclr()
-            .write(|w| w.set_triggered(trigger.number(), true));
-    }
-
-    fn select_interrupt_regs(regs: &pac::egu::Egu, trigger: Trigger) {
-        regs.inten()
-            .write(|w| w.set_triggered(trigger.number(), true));
-    }
-
-    fn clear_triggered_regs(regs: &pac::egu::Egu, trigger: Trigger) {
-        regs.events_triggered(trigger.number()).write_value(0);
-    }
-
-    fn trigger_regs(regs: &pac::egu::Egu, trigger: Trigger) {
-        regs.tasks_trigger(trigger.number()).write_value(1);
-    }
-
-    fn is_triggered_regs(regs: &pac::egu::Egu, trigger: Trigger) -> bool {
-        regs.events_triggered(trigger.number()).read() != 0
-    }
-
-    fn disable_interrupt(&mut self, trigger: Trigger) {
-        Self::disable_interrupt_regs(&self.regs(), trigger);
-    }
-
     fn select_interrupt(&mut self, trigger: Trigger) {
-        Self::select_interrupt_regs(&self.regs(), trigger);
-    }
-
-    fn clear_triggered(&mut self, trigger: Trigger) {
-        Self::clear_triggered_regs(&self.regs(), trigger);
-    }
-
-    fn is_triggered(&self, trigger: Trigger) -> bool {
-        Self::is_triggered_regs(&self.regs(), trigger)
-    }
-
-    fn get_enabled(&self) -> Option<Trigger> {
-        let flags = self.regs.intenset().read().0;
-        Trigger::from_index(flags.trailing_zeros() as usize)
+        self.regs
+            .inten()
+            .write(|w| w.set_triggered(trigger.number(), true));
     }
 
     fn get_and_clear_triggered(&mut self) -> Option<Trigger> {
-        let trigger = self
-            .get_enabled()
-            .filter(|&trigger| self.is_triggered(trigger))?;
+        let enabled = self.regs.intenset().read().0;
+        let trigger = Trigger::from_index(enabled.trailing_zeros() as usize)
+            .filter(|trigger| self.regs.events_triggered(trigger.number()).read() != 0)?;
 
         self.disable_interrupt(trigger);
         self.clear_triggered(trigger);
@@ -132,5 +123,14 @@ impl EguDriver for Nrf52Egu {
             self.disable_interrupt(trigger);
             self.clear_triggered(trigger);
         }
+    }
+
+    fn enable_interrupt_regs(regs: &pac::egu::Egu, trigger: Trigger) {
+        regs.intenset()
+            .write(|w| w.set_triggered(trigger.number(), true));
+    }
+
+    fn trigger_regs(regs: &pac::egu::Egu, trigger: Trigger) {
+        regs.tasks_trigger(trigger.number()).write_value(1);
     }
 }

@@ -30,9 +30,81 @@ impl Nrf54Egu {
             regs: pac::EGU10,
         }
     }
+
+    pub(crate) fn regs(&self) -> egu::Egu {
+        self.regs
+    }
+
+    fn disable_interrupt(&self, trigger: Trigger) {
+        self.regs
+            .intenclr()
+            .write(|w| w.set_triggered(trigger.number(), true));
+    }
+
+    fn clear_triggered(&self, trigger: Trigger) {
+        self.regs.events_triggered(trigger.number()).write_value(0);
+    }
 }
 
-pub(crate) use crate::hardware::api::egu::Trigger;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub(crate) enum Trigger {
+    TimeslotEnd,
+    Start,
+    Rx(Rx),
+    HbWait(HbWait),
+    TxAck(TxAck),
+}
+
+macro_rules! state_triggers {
+    ($($state:ident { $($name:ident = $number:literal),+ $(,)? })+) => {
+        $(
+            #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+            #[repr(usize)]
+            #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+            pub(crate) enum $state { $($name = $number),+ }
+        )+
+    };
+}
+
+// Reserve low indices for role interrupts; allocate DPPI relays from the end.
+state_triggers! {
+    Rx { Rxen = 15, Failure = 14, Done = 13, Disabled = 12 }
+    HbWait { Wake = 11 }
+    TxAck { Disabled = 10, Done = 9, Start = 8 }
+}
+
+impl Trigger {
+    pub(crate) const ALL: &'static [Self] = &[
+        Self::TimeslotEnd,
+        Self::Start,
+        Self::Rx(Rx::Rxen),
+        Self::HbWait(HbWait::Wake),
+        Self::Rx(Rx::Failure),
+        Self::Rx(Rx::Done),
+        Self::Rx(Rx::Disabled),
+        Self::TxAck(TxAck::Disabled),
+        Self::TxAck(TxAck::Done),
+        Self::TxAck(TxAck::Start),
+    ];
+
+    pub(crate) const fn number(self) -> usize {
+        match self {
+            Self::TimeslotEnd => 0,
+            Self::Start => 1,
+            Self::Rx(trigger) => trigger as usize,
+            Self::HbWait(trigger) => trigger as usize,
+            Self::TxAck(trigger) => trigger as usize,
+        }
+    }
+
+    fn from_index(index: usize) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|trigger| trigger.number() == index)
+    }
+}
 
 // EGU10 is the fixed interrupt source for the nRF54 backend.
 macro_rules! impl_yip_egu_handlers {
@@ -45,67 +117,22 @@ pub(crate) use impl_yip_egu_handlers;
 
 impl EguDriver for Nrf54Egu {
     type Registers = egu::Egu;
-
-    fn regs(&self) -> egu::Egu {
-        self.regs
-    }
+    type Trigger = Trigger;
 
     fn irq(&self) -> interrupt::Interrupt {
         self.irq
     }
 
-    fn enable_interrupt_regs(regs: &egu::Egu, trigger: Trigger) {
-        regs.intenset()
-            .write(|w| w.set_triggered(trigger.number(), true));
-    }
-
-    fn disable_interrupt_regs(regs: &egu::Egu, trigger: Trigger) {
-        regs.intenclr()
-            .write(|w| w.set_triggered(trigger.number(), true));
-    }
-
-    fn select_interrupt_regs(regs: &egu::Egu, trigger: Trigger) {
-        regs.inten()
-            .write(|w| w.set_triggered(trigger.number(), true));
-    }
-
-    fn clear_triggered_regs(regs: &egu::Egu, trigger: Trigger) {
-        regs.events_triggered(trigger.number()).write_value(0);
-    }
-
-    fn trigger_regs(regs: &egu::Egu, trigger: Trigger) {
-        regs.tasks_trigger(trigger.number()).write_value(1);
-    }
-
-    fn is_triggered_regs(regs: &egu::Egu, trigger: Trigger) -> bool {
-        regs.events_triggered(trigger.number()).read() != 0
-    }
-
-    fn disable_interrupt(&mut self, trigger: Trigger) {
-        Self::disable_interrupt_regs(&self.regs(), trigger);
-    }
-
     fn select_interrupt(&mut self, trigger: Trigger) {
-        Self::select_interrupt_regs(&self.regs(), trigger);
-    }
-
-    fn clear_triggered(&mut self, trigger: Trigger) {
-        Self::clear_triggered_regs(&self.regs(), trigger);
-    }
-
-    fn is_triggered(&self, trigger: Trigger) -> bool {
-        Self::is_triggered_regs(&self.regs(), trigger)
-    }
-
-    fn get_enabled(&self) -> Option<Trigger> {
-        let flags = self.regs.intenset().read().0;
-        Trigger::from_index(flags.trailing_zeros() as usize)
+        self.regs
+            .inten()
+            .write(|w| w.set_triggered(trigger.number(), true));
     }
 
     fn get_and_clear_triggered(&mut self) -> Option<Trigger> {
-        let trigger = self
-            .get_enabled()
-            .filter(|&trigger| self.is_triggered(trigger))?;
+        let enabled = self.regs.intenset().read().0;
+        let trigger = Trigger::from_index(enabled.trailing_zeros() as usize)
+            .filter(|trigger| self.regs.events_triggered(trigger.number()).read() != 0)?;
 
         self.disable_interrupt(trigger);
         self.clear_triggered(trigger);
@@ -118,5 +145,14 @@ impl EguDriver for Nrf54Egu {
             self.disable_interrupt(trigger);
             self.clear_triggered(trigger);
         }
+    }
+
+    fn enable_interrupt_regs(regs: &egu::Egu, trigger: Trigger) {
+        regs.intenset()
+            .write(|w| w.set_triggered(trigger.number(), true));
+    }
+
+    fn trigger_regs(regs: &egu::Egu, trigger: Trigger) {
+        regs.tasks_trigger(trigger.number()).write_value(1);
     }
 }

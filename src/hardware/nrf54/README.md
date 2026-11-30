@@ -3,11 +3,43 @@
 The peripheral API follows the nRF52 scan / receive / ACK state machine.
 GRTC supplies absolute microsecond timestamps; TIMER10 captures RXADDRESS
 relative to the scheduled start and supplies receive timeouts. This replaces
-the nRF52 RTC tick plus fractional TIMER CC0 start. Connection periods and drift
-are stored in integer microseconds, with no scale parameter or fixed-point
-arithmetic in the nRF54 path. The quarter-step drift correction is quantized
-to whole microseconds; the early receive window is retained. The nRF52 backend
-keeps its RTC fixed-point representation internally.
+the nRF52 RTC tick plus fractional TIMER CC0 start. Timestamps use `U52F12`,
+preserving the complete GRTC range and the fractional TIMER conversion. Every
+valid connected packet updates its anchor from the current GRTC compare edge
+plus the ratio-corrected capture, after subtracting the radio address delay.
+There is no drift accumulator or heartbeat-only update condition.
+
+Both calibration and runtime use the 1 MHz TIMER. `peripheral::init()` waits for
+HFXO to be tuned, allows 50 ms to settle, then synchronously captures a 500 ms
+GRTC interval before installing the radio routes. It reuses the owned GRTC CC
+and DPPI/PPIB route for two TIMER captures at fixed absolute compare times.
+The CPU polls TIMER only while waiting; sleep is not required. Calibration
+does not change Embassy's global GRTC mode, ACTIVE requests, or time-driver CC.
+Missing captures, late compares, HFXO errors, and implausible ratios fail startup.
+Logging builds print the measured TIMER ticks, delta in us, and relative ppm.
+
+The measured ratio produces both Q1.31 conversion coefficients. Runtime
+conversions use multiplication and shifts. Fractional timestamps and the ratio
+conversion of slot intervals are retained; only the final hardware compare is
+reduced to whole GRTC microseconds. The next receive window uses the configured
+base margin and relative clock ppm budget. Preparation and slot calculations
+are integrated into `clock.rs`.
+
+## RADIO power and clock errata
+
+The peripheral requests CONSTLAT before arming scan or connected RX and keeps
+it through the ACK exchange (nRF54LM20 erratum 20). It releases CONSTLAT when
+returning to the heartbeat wait or stopping the link. RRAM standby does not
+replace this requirement. HFXO start/stop also brackets PLLSTART/PLLSTOP as
+required by erratum 39, including startup calibration.
+
+For hardware comparisons, use a pin reset. Erratum 63 permits incomplete soft
+resets during MCU power transitions, so repeated debugger resets alone do not
+establish the same initial state.
+
+References: [RADIO erratum 20][err20], [HFXO erratum 39][err39],
+[reset erratum 63][err63]. These links describe LM20B revision 1; the same
+workarounds are documented for LM20A and engineering B.
 
 ## Instruction cache lifecycle
 
@@ -51,7 +83,7 @@ Channel numbers below are array positions, not hardware channel IDs.
 
 | Channel | Publishers | Subscribers |
 | --- | --- | --- |
-| 0 | GRTC through PPIB | EGU PrepareRx::Wake, Rx::Rxen |
+| 0 | GRTC through PPIB | EGU HbWait::Wake, Rx::Rxen |
 | 1 | RXADDRESS | TIMER capture 2 |
 | 2 | TIMER compare 1, CRCERROR | error group DIS, EGU Rx::Failure |
 | 3 | CRCOK, EGU Rx::Failure | RADIO DISABLE, EGU Rx::Done, completion group DIS |
@@ -60,12 +92,12 @@ Channel numbers below are array positions, not hardware channel IDs.
 | 6 | EGU TxAck::Disabled | EGU TxAck::Done |
 | 7 | EGU Rx::Done, TxAck::Done | EGU TimeslotEnd |
 | 8 | TXREADY, EGU TxAck::Start | RADIO START, ACK-start group DIS |
-| 9 | EGU PrepareRx::Wake | EGU Start |
+| 9 | EGU HbWait::Wake | EGU Start |
 | 10 | EGU Rx::Rxen | RXEN, TIMER START, all three RX group EN tasks |
 
 EGU numbers are part of the shared `Trigger` API. IRQ indices remain 0
 (TimeslotEnd) and 1 (Start). Internal relays descend from 15:
-Rx::{Rxen,Failure,Done,Disabled}=15..12, PrepareRx::Wake=11,
+Rx::{Rxen,Failure,Done,Disabled}=15..12, HbWait::Wake=11,
 TxAck::{Disabled,Done,Start}=10..8. Relay interrupts are never enabled.
 Sync and connected RX reuse Rx::Rxen with different bindings installed at
 explicit mode transitions.
@@ -95,28 +127,41 @@ stops and clears it. CC2 ADDRESS capture remains available for sync processing.
 Central retains its existing CC0/DPPI timer cleanup. Scan and central retain READY_START. Switching
 between sync and connected mode rewires endpoints with all owned channels off.
 The added EGU hops change hardware propagation delay; board verification is
-required for timing and drift, especially sync acquisition and automatic TXEN.
+required for synchronization timing, especially sync acquisition and automatic TXEN.
 
 ## Validation
 
-Timing instrumentation has been removed. Packet-content, duplicate/empty-packet
-and application data/statistics logs are commented out; error and connection
-status logs remain available.
+Optional `timing-diagnostics` records peripheral ISR cycle counts in RAM at
+`YIP_TIMING`: count/min/max/last for Idle, Syncing, HbWait, Rx, TxAck, ACK
+arming total, RX event handling, RX parsing, TX building, and TX arming.
+Convert cycles using the actual CPU clock. These measurements exclude
+sleep-to-IRQ-entry latency and include enabled logging inside each handler.
+The feature does not enable per-packet logs.
+
+On nRF54, `YIP_IRQ_LATENCY` records count/min/max/last in microseconds for
+scheduled GRTC prewake to handler observation, and RX completion to handler
+observation. The latter captures TIMER10 CC0 on the existing completion DPPI
+channel and CC3 at handler entry. Only CRC-success samples whose timer was not
+cleared by CC1 are recorded. Both include the vector prologue, IRQ mutex entry,
+and timestamp read overhead; they are not first-instruction latency measurements.
+`link-diagnostics`, `rx-slot-diagnostics`, and `ack-diagnostics` control the
+corresponding YIP log detail. Instrumented and uninstrumented board runs are
+both needed because logging can change timing.
 
 From the repository root:
 
 ```powershell
-rustc --test --edition 2024 src/hardware/nrf54/clock/schedule.rs --target x86_64-pc-windows-msvc -o target/nrf54-schedule-tests.exe
-./target/nrf54-schedule-tests.exe
+cargo test --manifest-path yip-macros/Cargo.toml --test grtc_ratio --target x86_64-pc-windows-msvc
 cargo build --manifest-path firmware/central/Cargo.toml --example nrf54_peripheral --release --target thumbv8m.main-none-eabihf
 ```
 
-The tests cover scan phase, receive-window margins, drift in both directions,
-expired/invalid references, preparation wakeup and timestamps beyond 32 bits.
+The tests cover conversion error across all accepted calibration values,
+microsecond conversion in both directions, capture anchoring without adding
+the old phase twice, and timestamps beyond 32 bits up to the GRTC limit.
 The example links a complete peripheral, including EGU10 interrupt handling.
 
 Board verification is still required: scan acquisition against an nRF52 central,
-multi-fragment RX / ACK, heartbeat drift, CRC-error and timeout paths, and
+multi-fragment RX / ACK, per-packet synchronization, CRC-error and timeout paths, and
 stop/restart while Embassy timers continue to operate. The 100 us scheduling
 headroom and RADIO/PPIB propagation delays must be checked on the actual board.
 
@@ -125,3 +170,6 @@ and the local Embassy `time_driver.rs` for the CCL-then-CCH compare sequence.
 
 [dppi]: https://academy.nordicsemi.com/courses/nrf54l-series-express-course/lessons/lesson-2-power-domains-event-system-and-gpio/topic/event-system-and-dppi/
 [timer]: https://docs.nordicsemi.com/r/bundle/ps_nrf54lm20a/page/timer.html-topic
+[err20]: https://docs.nordicsemi.com/r/bundle/errata_nrf54lm20b_rev1/page/err/nrf54lm20b/rev1/latest/anomaly_20b_20.html
+[err39]: https://docs.nordicsemi.com/r/bundle/errata_nrf54lm20b_rev1/page/err/nrf54lm20b/rev1/latest/anomaly_20b_39.html
+[err63]: https://docs.nordicsemi.com/r/bundle/errata_nrf54lm20b_rev1/page/err/nrf54lm20b/rev1/latest/anomaly_20b_63.html

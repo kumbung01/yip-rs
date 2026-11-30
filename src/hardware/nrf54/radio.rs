@@ -181,6 +181,14 @@ impl RadioDriver for Nrf54Radio {
         let radio = embassy_nrf::pac::RADIO;
         let mut events = RadioEvents::default();
 
+        #[cfg(feature = "ack-diagnostics")]
+        {
+            events.crc_error = radio.events_crcerror().read() != 0;
+            radio.events_crcerror().write_value(0);
+            events.end = radio.events_end().read() != 0;
+            radio.events_end().write_value(0);
+        }
+
         if radio.events_crcok().read() != 0 {
             radio.events_crcok().write_value(0);
             events.crc_ok = true;

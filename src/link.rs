@@ -42,6 +42,20 @@ impl Link {
         }
     }
 
+    pub(crate) fn try_set_state(&mut self, state: LinkState, conn: &ConnSignaler) -> bool {
+        if self.state == state {
+            return true;
+        }
+        // The ISR retries after the previous transition has been consumed.
+        if conn.try_send(state).is_err() {
+            #[cfg(any(feature = "defmt", feature = "log"))]
+            error!("Link state queue full: {:?} -> {:?}", self.state, state);
+            return false;
+        }
+        self.state = state;
+        true
+    }
+
     pub(crate) fn reset(&mut self) {
         self.current_rx = None;
         self.current_tx = None;

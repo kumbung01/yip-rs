@@ -1,0 +1,36 @@
+{
+  "board": "nRF52840 DK",
+  "probe": "001050209127",
+  "role": "peripheral 0",
+  "rtc_ratio": "nominal",
+  "drift_prediction": false,
+  "anchor_update": "each accepted connected radio packet",
+  "all": {
+    "samples": 704,
+    "delta_min_us": -4,
+    "delta_max_us": 1,
+    "delta_mean_us": -0.578
+  },
+  "short_interval_up_to_2ms": {
+    "samples": 513,
+    "delta_min_us": -2,
+    "delta_max_us": 1,
+    "delta_mean_us": -0.021
+  },
+  "long_interval_at_least_400ms": {
+    "samples": 130,
+    "delta_min_us": -4,
+    "delta_max_us": -1,
+    "delta_mean_us": -2.523
+  },
+  "observed_span_s": 79.5,
+  "diagnostic_queue_dropped": 0,
+  "tx_200_byte_messages_queued": 30,
+  "tx_enqueue_failures": 0,
+  "disconnect_logs": 0,
+  "application_rx_messages": 3,
+  "traffic_complete": true,
+  "test_count_passed": 29,
+  "elf_sha256": "927a8a83c40d659ba00d1ccb93c035107c07c89dbda6d53417f7fc378ca1e617",
+  "limitation": "TX queue counts are not independent Central-side delivery counts. Room-temperature single-pair test; no temperature sweep or forced packet-loss test."
+}

@@ -24,14 +24,15 @@ async fn main(spawner: Spawner) {
         p.TIMER2,
         p.RTC2,
         ppi_channels![
-            p.PPI_CH0, p.PPI_CH1, p.PPI_CH2, p.PPI_CH3, p.PPI_CH4, p.PPI_CH5, p.PPI_CH6, p.PPI_CH7
+            p.PPI_CH0, p.PPI_CH1, p.PPI_CH2, p.PPI_CH3, p.PPI_CH4, p.PPI_CH5, p.PPI_CH6, p.PPI_CH7, p.PPI_CH8, p.PPI_CH9, p.PPI_CH10, p.PPI_CH11
         ],
         p.PPI_GROUP0,
         p.EGU2,
         Irqs,
         0,
     );
-    spawner.spawn(traffic(yip::peripheral::init(device, PIPE)).unwrap());
+    let session = yip::peripheral::init(device, PIPE);
+    spawner.spawn(traffic(session).unwrap());
     yip::peripheral::start();
 }
 

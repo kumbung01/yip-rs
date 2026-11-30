@@ -1,28 +1,31 @@
 use core::ops::{Deref, DerefMut};
-use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, signal::Signal};
+use embassy_sync::{
+    blocking_mutex::raw::CriticalSectionRawMutex,
+    channel::{Channel, TrySendError},
+};
 
 use crate::config::*;
 use crate::link::LinkState;
 use crate::linkedlist::*;
 
-pub(crate) type ConnSignal = Signal<CriticalSectionRawMutex, LinkState>;
+pub(crate) type ConnChannel = Channel<CriticalSectionRawMutex, LinkState, 1>;
 pub(crate) struct ConnSignaler {
-    pub(crate) signal: &'static ConnSignal,
+    pub(crate) channel: &'static ConnChannel,
 }
 
 pub(crate) struct ConnWaiter {
-    pub(crate) signal: &'static ConnSignal,
+    pub(crate) channel: &'static ConnChannel,
 }
 
 impl ConnSignaler {
-    pub(crate) fn signal(&self, state: LinkState) {
-        self.signal.signal(state);
+    pub(crate) fn try_send(&self, state: LinkState) -> Result<(), TrySendError<LinkState>> {
+        self.channel.try_send(state)
     }
 }
 
 impl ConnWaiter {
     pub(crate) async fn wait(&self) -> LinkState {
-        self.signal.wait().await
+        self.channel.receive().await
     }
 }
 
@@ -83,7 +86,7 @@ impl YipLinkEndpoints {
 }
 
 pub struct PacketChannels<const W: usize> {
-    conn: [ConnSignal; W],
+    conn: [ConnChannel; W],
     rx: [RxList; W],
     tx: [TxList; W],
 }
@@ -91,7 +94,7 @@ pub struct PacketChannels<const W: usize> {
 impl<const W: usize> PacketChannels<W> {
     pub const fn new() -> Self {
         Self {
-            conn: [const { ConnSignal::new() }; W],
+            conn: [const { ConnChannel::new() }; W],
             rx: [const { RxList::new() }; W],
             tx: [const { TxList::new() }; W],
         }
@@ -100,7 +103,7 @@ impl<const W: usize> PacketChannels<W> {
     pub fn session_ep(&'static self, i: usize) -> YipSessionEndpoints {
         YipSessionEndpoints {
             conn: ConnWaiter {
-                signal: &self.conn[i],
+                channel: &self.conn[i],
             },
             rx: self.rx[i].receiver(),
             tx: self.tx[i].sender(),
@@ -110,7 +113,7 @@ impl<const W: usize> PacketChannels<W> {
     pub fn link_ep(&'static self, n: usize) -> YipLinkEndpoints {
         YipLinkEndpoints {
             conn: ConnSignaler {
-                signal: &self.conn[n],
+                channel: &self.conn[n],
             },
             rx: self.rx[n].sender(),
             tx: self.tx[n].receiver(),
@@ -227,29 +230,13 @@ where
         self.packet.len as usize
     }
 
-    // #[cfg(any(feature = "defmt", feature = "log"))]
-    // pub(crate) fn copied(&self) -> usize {
-    // self.copied
-    // }
-
+    /// Bytes not yet committed (TX) or received (RX).
     pub(crate) fn remaining_len(&self) -> usize {
-        self.packet.as_slice().len() - self.copied
-    }
-
-    pub(crate) fn remain_before_tx(&self) -> usize {
-        self.packet.as_slice().len() - self.copied
+        self.total_len() - self.copied
     }
 
     pub(crate) fn remain_after_tx(&self) -> usize {
-        self.remain_before_tx() - self.in_flight_len
-    }
-
-    pub(crate) fn is_ongoing(&self) -> bool {
-        debug_assert!(
-            self.total_len() >= self.copied,
-            "total length must be >= copied"
-        );
-        self.total_len() != self.copied
+        self.remaining_len() - self.in_flight_len
     }
 
     pub(crate) fn clear(&mut self) {

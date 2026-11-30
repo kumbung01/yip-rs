@@ -1,0 +1,17 @@
+[package]
+name = "nrf54-clock-sample"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+embassy-nrf = { path = "C:/git/rust/embassy/embassy-nrf", features = ["nrf54lm20-app-s", "unstable-pac"] }
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7.5"
+defmt = "1"
+defmt-rtt = { version = "1", features = ["disable-blocking-mode"] }
+
+[profile.release]
+debug = 2
+

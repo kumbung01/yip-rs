@@ -1,30 +1,39 @@
+#[cfg(target_arch = "arm")]
 use crate::hardware::api::ClockDriver;
 
+#[cfg(target_arch = "arm")]
 use core::marker::PhantomData;
+#[cfg(target_arch = "arm")]
 use embassy_time::Instant;
 
+#[cfg(target_arch = "arm")]
 use embassy_nrf::{Peri, PeripheralType, peripherals, timer::Timer};
 
+#[cfg(target_arch = "arm")]
 use crate::config::*;
+#[cfg(target_arch = "arm")]
 use crate::pdu::*;
 
 #[path = "clock/ratio.rs"]
 pub(crate) mod ratio;
-#[path = "clock/schedule.rs"]
-mod schedule;
 use ratio::GrtcRatio;
 
 // About three 32.768 kHz ticks, matching the nRF52 scheduling headroom.
+#[cfg(target_arch = "arm")]
 const SCHEDULE_MARGIN_US: u32 = 100;
+#[cfg(target_arch = "arm")]
+const MAX_REFERENCE_AGE_US: u64 = 2_000_000;
 
 /*
  * Clock handles all timing related functions.
  */
 
+#[cfg(target_arch = "arm")]
 pub trait GrtcChannel: PeripheralType + 'static {
     const NUMBER: usize;
 }
 
+#[cfg(target_arch = "arm")]
 macro_rules! impl_grtc_channels {
     ($($number:literal),* $(,)?) => {
         paste::paste! {
@@ -39,13 +48,16 @@ macro_rules! impl_grtc_channels {
 
 // CC11 belongs to Embassy's time driver; some HAL releases also hide CH1.
 // Expose only channels available in both the released and local HAL.
+#[cfg(target_arch = "arm")]
 impl_grtc_channels!(0, 2, 3, 4, 5, 6, 7, 8, 9, 10);
 
-struct GrtcCc<'d> {
+#[cfg(target_arch = "arm")]
+pub(crate) struct GrtcCc<'d> {
     number: usize,
     _p: PhantomData<&'d ()>,
 }
 
+#[cfg(target_arch = "arm")]
 impl<'d> GrtcCc<'d> {
     pub fn new<G: GrtcChannel>(_token: Peri<'d, G>) -> Self {
         Self {
@@ -54,7 +66,7 @@ impl<'d> GrtcCc<'d> {
         }
     }
 
-    fn disable(&mut self) {
+    pub(crate) fn disable(&mut self) {
         let grtc = embassy_nrf::pac::GRTC;
         // Writing CCL alone disarms this channel, without stopping Embassy's GRTC.
         let low = grtc.cc(self.number).ccl().read();
@@ -77,22 +89,20 @@ impl<'d> GrtcCc<'d> {
     }
 }
 
-// Clock 내부에 저장, 혹은 peripheral 전용 TimingContext 에 저장되는 내용.
-#[derive(Debug, PartialEq, PartialOrd, Clone, Copy, Default)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub(crate) struct Timestamp {
-    pub(crate) us: u64,
-}
+// Retain the complete 52-bit GRTC range and the fractional capture conversion.
+pub(crate) type Timestamp = fixed::types::U52F12;
 
+#[cfg(target_arch = "arm")]
 pub(crate) struct Nrf54Clock {
-    grtc: GrtcCc<'static>,
+    pub(crate) grtc: GrtcCc<'static>,
     pub(crate) timer: Timer<'static>,
     ts: Timestamp,
-    hfclk_requested: bool,
+    pub(crate) hfclk_requested: bool,
     hfclk_startup_us: u32,
-    ratio: GrtcRatio,
+    pub(crate) ratio: GrtcRatio,
 }
 
+#[cfg(target_arch = "arm")]
 impl Nrf54Clock {
     pub fn new<G: GrtcChannel>(
         grtc: Peri<'static, G>,
@@ -104,7 +114,7 @@ impl Nrf54Clock {
         // TIMER10 runs from 32 MHz: PRESCALER=5 gives a 1 MHz counter.
         const {
             debug_assert!(
-                TIMER_TICK_HZ == 1_000_000,
+                TIMER_TICKS_PER_US == 1,
                 "update TIMER10 prescaler for the configured tick rate"
             );
         }
@@ -116,7 +126,7 @@ impl Nrf54Clock {
         Self {
             grtc: GrtcCc::new(grtc),
             timer: timer,
-            ts: Timestamp { us: 0 },
+            ts: Timestamp::ZERO,
             hfclk_requested: embassy_nrf::pac::CLOCK.xo().run().read().status(),
             hfclk_startup_us: 0,
             ratio: GrtcRatio::nominal(),
@@ -125,48 +135,21 @@ impl Nrf54Clock {
 }
 
 // hw specific impl
+#[cfg(target_arch = "arm")]
 impl Nrf54Clock {
     pub(crate) fn grtc_num(&self) -> usize {
         self.grtc.number
-    }
-
-    pub(crate) fn set_calibration_compare(&mut self, at: u64) {
-        self.grtc.set_compare(at);
-    }
-
-    pub(crate) fn finish_calibration(&mut self, ticks: u32) -> bool {
-        self.grtc.disable();
-        if let Some(ratio) = GrtcRatio::measured(ticks) {
-            self.ratio = ratio;
-            true
-        } else {
-            false
-        }
     }
 }
 
 // central impl
 
+#[cfg(target_arch = "arm")]
 pub(crate) type Timing = crate::hardware::api::clock::Timing<Timestamp>;
 
-impl Timing {
-    fn drift_by_sync(&self, sync: u32) -> Result<Option<nonmax::NonMaxI32>, ()> {
-        let sync_ticks = i32::try_from(sync).map_err(|_| ())?;
-        let residual_ticks = sync_ticks - (RX_WINDOW_MARGIN_US * TIMER_TICKS_PER_US) as i32;
-        if residual_ticks.unsigned_abs() > DRIFT_LIMIT_US * TIMER_TICKS_PER_US {
-            return Err(());
-        }
-        Ok(self.filtered_drift(residual_ticks / TIMER_TICKS_PER_US as i32))
-    }
-}
-
+#[cfg(target_arch = "arm")]
 impl ClockDriver for Nrf54Clock {
-    type Timestamp = Timestamp;
     type Timing = Timing;
-
-    fn get_start_ts(&self) -> Timestamp {
-        self.ts
-    }
 
     fn start_central(&mut self) {
         // self.timer.cc(0).short_compare_stop();
@@ -182,14 +165,14 @@ impl ClockDriver for Nrf54Clock {
     fn set_next_slot_central(&mut self) -> u32 {
         let now_us = Instant::now().as_micros();
         let radio_margin_us = ISR_MARGIN_US;
-        let elapsed_us = (now_us - self.ts.us) as u32;
+        let elapsed_us = (now_us - self.ts.to_num::<u64>()) as u32;
         let slot_diff = (elapsed_us + radio_margin_us).div_ceil(YIP_SLOTSIZE_US as u32);
         let tx_start = self
             .ts
-            .us
+            .to_num::<u64>()
             .wrapping_add((slot_diff).wrapping_mul(YIP_SLOTSIZE_US as u32) as u64);
 
-        self.ts.us = tx_start;
+        self.ts = Timestamp::from_num(tx_start);
 
         self.grtc.set_compare(tx_start);
 
@@ -212,12 +195,13 @@ impl ClockDriver for Nrf54Clock {
             + HEADER_TICKS
             + (YIP_SUB_PACKET_SIZE as u32 + RADIO_CRC_LEN_BYTES) * TIMER_TICKS_PER_BYTE;
 
-        let timeout_ticks = tx_ticks + rx_ticks + ACK_CHAIN_DELAY_TICKS + TIMEOUT_MARGIN_TIMER_TICKS;
+        let timeout_ticks =
+            tx_ticks + rx_ticks + ACK_CHAIN_DELAY_TICKS + TIMEOUT_MARGIN_TIMER_TICKS;
         debug_assert!(
-            timeout_ticks < us_to_timer_ticks(YIP_SLOTSIZE_US as u32 - TIMESLOT_MARGIN_US) as u32,
+            timeout_ticks < us_to_timer_ticks32(YIP_SLOTSIZE_US as u32 - TIMESLOT_MARGIN_US),
             "timetout_ticks: {}, slotsize timeout: {}",
             timeout_ticks,
-            us_to_timer_ticks(YIP_SLOTSIZE_US as u32 - TIMESLOT_MARGIN_US) as u32
+            us_to_timer_ticks32(YIP_SLOTSIZE_US as u32 - TIMESLOT_MARGIN_US)
         );
 
         self.timer.cc(0).write(timeout_ticks);
@@ -226,40 +210,66 @@ impl ClockDriver for Nrf54Clock {
     }
 
     fn calibrate_hfclk(&mut self) {
+        const TIMEOUT_US: u64 = 10_000;
+        const SETTLE_US: u64 = 5_000;
+
+        // Embassy owns the running GRTC; only read it during calibration.
+        let now = || Instant::now().as_micros();
         let clock = embassy_nrf::pac::CLOCK;
+        let stop_requested_at = now();
         clock.tasks_xostop().write_value(1);
-        self.hfclk_startup_us = crate::hardware::api::clock::measure_hfclk_us(
-            &mut self.timer,
-            || !clock.xo().stat().read().state(),
-            || {
-                clock.events_xotuned().write_value(0);
+        clock.tasks_pllstop().write_value(1);
+        while clock.xo().stat().read().state() {
+            assert!(
+                now() - stop_requested_at < TIMEOUT_US,
+                "HFCLK did not stop for calibration"
+            );
+            core::hint::spin_loop();
+        }
+        // Allow the crystal oscillation to decay before measuring a cold start.
+        let stopped_at = now();
+        while now() - stopped_at < SETTLE_US + 1 {
+            core::hint::spin_loop();
+        }
+
+        clock.events_xotuned().write_value(0);
+        clock.events_xotunefailed().write_value(0);
+        clock.events_xotuneerror().write_value(0);
+        let started_at = now();
+        // nRF54LM20 erratum 39: explicitly request PLL before HFXO.
+        clock.tasks_pllstart().write_value(1);
+        clock.tasks_xostart().write_value(1);
+        loop {
+            if clock.events_xotunefailed().read() != 0 || clock.events_xotuneerror().read() != 0 {
                 clock.events_xotunefailed().write_value(0);
                 clock.events_xotuneerror().write_value(0);
-                clock.tasks_xostart().write_value(1);
-            },
-            || {
-                if clock.events_xotunefailed().read() != 0 || clock.events_xotuneerror().read() != 0
-                {
-                    clock.events_xotunefailed().write_value(0);
-                    clock.events_xotuneerror().write_value(0);
-                    clock.events_xotuned().write_value(0);
-                    clock.tasks_xotune().write_value(1);
-                }
-                clock.events_xotuned().read() != 0
-            },
-        );
+                clock.events_xotuned().write_value(0);
+                clock.tasks_xotune().write_value(1);
+            }
+            if clock.events_xotuned().read() != 0 {
+                break;
+            }
+            assert!(now() - started_at < TIMEOUT_US, "HFCLK startup timed out");
+            core::hint::spin_loop();
+        }
+        // Cover one GRTC tick of quantization, then retain the 25% startup margin.
+        let elapsed_us = (now() - started_at) as u32 + 1;
+        self.hfclk_startup_us = elapsed_us + elapsed_us.div_ceil(4);
         if !self.hfclk_requested {
             clock.tasks_xostop().write_value(1);
+            clock.tasks_pllstop().write_value(1);
         }
     }
 
     fn start_hfclk(&mut self) {
+        embassy_nrf::pac::CLOCK.tasks_pllstart().write_value(1);
         embassy_nrf::pac::CLOCK.tasks_xostart().write_value(1);
         self.hfclk_requested = true;
     }
 
     fn stop_hfclk(&mut self) {
         embassy_nrf::pac::CLOCK.tasks_xostop().write_value(1);
+        embassy_nrf::pac::CLOCK.tasks_pllstop().write_value(1);
         self.hfclk_requested = false;
     }
 
@@ -275,7 +285,7 @@ impl ClockDriver for Nrf54Clock {
             w.set_compare_stop(1, true);
             w.set_compare_clear(1, true);
         });
-        self.ts.us = Instant::now().as_micros();
+        self.ts = Timestamp::from_num(Instant::now().as_micros());
     }
 
     fn stop_peripheral(&mut self) {
@@ -284,7 +294,9 @@ impl ClockDriver for Nrf54Clock {
         self.timer.clear();
     }
 
-    fn set_next_sync(&mut self, immediate: bool) -> (u32, u32) {
+    fn set_next_sync(&mut self) {
+        // Erratum 20: keep the MCU domain awake through RX and its ACK.
+        embassy_nrf::pac::POWER.tasks_constlat().write_value(1);
         let startup_us = if self.hfclk_requested {
             0
         } else {
@@ -293,103 +305,111 @@ impl ClockDriver for Nrf54Clock {
         };
         let now = Instant::now().as_micros();
         let margin = SCHEDULE_MARGIN_US + startup_us;
-        let (at, steps) = if immediate {
-            (now + margin as u64, 0)
-        } else {
-            schedule::next_sync(
-                now,
-                self.ts.us,
-                self.ratio
-                    .hf_to_grtc(PERIPHEARL_SYNC_DURATION_US)
-                    .expect("sync interval overflow"),
-                margin,
-            )
-        };
+        let at = now + margin as u64;
         self.timer.stop();
         self.timer.clear();
         self.timer.cc(2).write(0);
-        let timeout =
-            (PERIPHEARL_SYNC_DURATION_US - PERIPHERAL_SYNC_TIMETOUT_US) * TIMER_TICKS_PER_US;
+        let timeout = us_to_timer_ticks32(PERIPHERAL_SYNC_TIMETOUT_US);
         self.timer.cc(1).write(timeout);
-        self.ts.us = at;
+        self.ts = Timestamp::from_num(at);
         self.grtc.set_compare(at);
-        (steps, timeout)
     }
 
-    fn set_next_pre_slot(&mut self, tm: &Timing) {
-        let at = schedule::next_prepare(
-            Instant::now().as_micros(),
-            tm.hb.us,
-            tm.loop_us,
-            HEARTBEAT_DURATION_US,
-            SCHEDULE_MARGIN_US,
-            self.ratio,
-        );
+    fn set_next_hb_wake(&mut self, tm: &Timing) {
+        // The completed exchange no longer needs the RADIO erratum workaround.
+        embassy_nrf::pac::POWER.tasks_lowpwr().write_value(1);
+        let now = Instant::now().as_micros();
+        let elapsed = now.wrapping_sub(tm.sync.to_num::<u64>());
+        let at = if elapsed >= MAX_REFERENCE_AGE_US {
+            now + SCHEDULE_MARGIN_US as u64
+        } else {
+            let min_grtc = elapsed as u32 + SCHEDULE_MARGIN_US;
+            let earliest_us = self.ratio.grtc_to_timer(min_grtc);
+            let hb_us = tm.hb_loops * tm.loop_us;
+            let periods = (earliest_us + tm.loop_us) / hb_us + 1;
+            let mut prepare_us = periods * hb_us - tm.loop_us;
+            if (tm.sync.frac() + self.ratio.timer_to_grtc(prepare_us)).to_num::<u32>() < min_grtc {
+                prepare_us += hb_us;
+            }
+            let wake = tm.sync + self.ratio.timer_to_grtc(prepare_us);
+            wake.to_num::<u64>()
+        };
         self.grtc.set_compare(at);
     }
 
     fn set_next_slot_peripheral(&mut self, tm: &Timing) -> Result<(u32, u32), ()> {
+        embassy_nrf::pac::POWER.tasks_constlat().write_value(1);
         let startup_us = if self.hfclk_requested {
             0
         } else {
             self.start_hfclk();
             self.hfclk_startup_us
         };
+        self.timer.stop();
+        self.timer.clear();
         let now = Instant::now().as_micros();
-        let next_slot = schedule::next_slot(
-            now,
-            tm.hb.us,
-            tm.loop_us,
-            tm.drift(),
-            tm.hb_loops,
-            SCHEDULE_MARGIN_US + startup_us,
-            RX_WINDOW_MARGIN_US,
-            self.ratio,
-        );
-        let (at, loops) = next_slot.ok_or(())?;
+        let elapsed = now.wrapping_sub(tm.sync.to_num::<u64>());
+        if elapsed >= MAX_REFERENCE_AGE_US || tm.loop_us == 0 {
+            link_diagnostic!(
+                "LINK P SCHEDULE_REJECT now_us={} sync_us={} elapsed_us={} loop_us={}",
+                now,
+                tm.sync.to_num::<u64>(),
+                elapsed,
+                tm.loop_us
+            );
+            return Err(());
+        }
+        let elapsed_us = self.ratio.grtc_to_timer(elapsed as u32);
+        let horizon = elapsed_us + 4 * tm.loop_us + 2_000;
+        let rx_margin_us = BASE_RX_MARGIN_US + (horizon * RELATIVE_CLOCK_PPM).div_ceil(1_000_000);
+        let min_grtc = elapsed as u32 + SCHEDULE_MARGIN_US + startup_us;
+        // Start below the anchor fraction; the exact comparison selects the first safe slot.
+        let distance_us = self.ratio.grtc_to_timer(min_grtc - 1) + rx_margin_us;
+        let mut loops = distance_us.div_ceil(tm.loop_us).max(1);
+        let start = 'window: {
+            for _ in 0..4 {
+                let start_us = loops
+                    .checked_mul(tm.loop_us)
+                    .and_then(|us| us.checked_sub(rx_margin_us))
+                    .ok_or(())?;
+                let delta = self.ratio.timer_to_grtc(start_us);
+                if (tm.sync.frac() + delta).to_num::<u32>() >= min_grtc {
+                    break 'window tm.sync.checked_add(delta).ok_or(())?;
+                }
+                loops += 1;
+            }
+            return Err(());
+        };
         let timeout = ADDR_DELAY_TICKS
             + PACKETBUF_AIRTIME_TICKS
             + TIMEOUT_MARGIN_TIMER_TICKS
-            + RX_WINDOW_MARGIN_US * TIMER_TICKS_PER_US;
-        self.timer.stop();
-        self.timer.clear();
+            + us_to_timer_ticks32(2 * rx_margin_us);
         self.timer.cc(2).write(0);
         self.timer.cc(1).write(timeout);
-        self.ts.us = at;
-        self.grtc.set_compare(at);
+        // RXEN and TIMER START share the whole-microsecond GRTC compare event.
+        self.ts = start.int();
+        self.grtc.set_compare(start.to_num::<u64>());
         Ok((loops, timeout))
     }
 
-    fn read_sync(&self) -> u32 {
-        self.timer.cc(2).read()
-    }
-
-    fn update_sync(&self, tm: &mut Timing) -> UpdateResult {
-        if !tm.is_hb {
-            return UpdateResult::Skipped;
-        }
-        let Some(sync) = self.read_sync().checked_sub(ADDR_DELAY_TICKS) else {
+    fn update_sync(&mut self, tm: &mut Timing) -> UpdateResult {
+        let Some(sync) = self.timer.cc(2).read().checked_sub(ADDR_DELAY_TICKS) else {
             return UpdateResult::Failed;
         };
-        let Ok(new_drift) = tm.drift_by_sync(sync) else {
+        let Some(new_ts) = captured_timestamp(self.ts, sync, self.ratio) else {
             return UpdateResult::Failed;
         };
-        let Ok(new_ts) = self.new_timestamp_by_sync(self.ts, sync) else {
-            return UpdateResult::Failed;
-        };
-        tm.drift = new_drift;
-        tm.hb = new_ts;
+        tm.sync = new_ts;
         UpdateResult::Updated
     }
 
-    fn new_timestamp_by_sync(&self, ts: Timestamp, sync: u32) -> Result<Timestamp, ()> {
-        let us = ts
-            .us
-            .checked_add(self.ratio.hf_to_grtc(sync / TIMER_TICKS_PER_US).ok_or(())? as u64)
-            .ok_or(())?;
-        if us >= (1u64 << 52) {
-            return Err(());
-        }
-        Ok(Timestamp { us })
-    }
+}
+
+/// TIMER capture is relative to the programmed whole-microsecond GRTC compare.
+pub(crate) fn captured_timestamp(
+    start: Timestamp,
+    timer_ticks: u32,
+    ratio: GrtcRatio,
+) -> Option<Timestamp> {
+    start.int().checked_add(ratio.timer_to_grtc(timer_ticks))
 }

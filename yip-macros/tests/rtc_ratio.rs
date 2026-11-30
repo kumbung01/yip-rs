@@ -1,148 +1,86 @@
-// Exercise the MCU-independent 32-bit conversion with a 64-bit arithmetic oracle.
+// Exercise production timestamp conversion on the host against exact wide arithmetic.
+// Supply the default margin policy without importing the MCU-dependent config module.
+mod config {
+    pub const RTC_MASK: u32 = 0x00ff_ffff;
+    pub const BASE_RX_MARGIN_US: u32 = 30;
+    pub const RELATIVE_CLOCK_PPM: u32 = 70;
+}
+
+#[path = "../../src/hardware/nrf52/clock.rs"]
+mod clock;
 #[path = "../../src/hardware/nrf52/rtc_ratio.rs"]
 mod rtc_ratio;
 
-use rtc_ratio::RtcRatio;
+use clock::{TIMESTAMP_MASK, Timestamp};
+use rtc_ratio::{CALIBRATION_RTC_TICKS, RtcRatio};
+
+fn interval_us(end: Timestamp, start: Timestamp, measured: u32) -> f64 {
+    let bits = end.to_bits().wrapping_sub(start.to_bits()) & TIMESTAMP_MASK;
+    bits as f64 * measured as f64 / (CALIBRATION_RTC_TICKS as f64 * 4294967296.0)
+}
 
 #[test]
-fn measured_ratios_match_wide_reference_across_long_intervals() {
-    for measured in [450_000, 499_750, 499_939, 500_000, 500_250, 550_000] {
+fn conversion_error_is_bounded_for_all_supported_calibrations() {
+    // A rounded Q0.32 coefficient contributes <= half a fractional bit per us.
+    for measured in 450_000..=550_000 {
         let ratio = RtcRatio::measured(measured).unwrap();
-        assert_eq!(ratio.ticks(), measured);
-        for us in [
-            0, 1, 20, 500, 1000, 31_250, 499_500, 500_000, 750_000, 2_000_000,
-        ] {
-            let expected = us as u64 * 16_384;
-            assert_eq!(
-                ratio.split_us(us),
-                Some((
-                    (expected / measured as u64) as u32,
-                    (expected % measured as u64) as u32
-                ))
-            );
-        }
-        for rtc in [0, 1, 1023, 1024, 16_384, 65_536] {
-            assert_eq!(
-                ratio.rtc_to_hf(rtc),
-                (rtc as u64 * measured as u64 / 1024) as u32
-            );
+        assert_eq!(ratio.measured, measured);
+        for us in [0, 1, 31, 250_000, 500_000, 2_000_000, u32::MAX] {
+            let exact = ((us as u128 * CALIBRATION_RTC_TICKS as u128) << 32) / measured as u128;
+            let actual = ratio.timer_to_rtc(us).to_bits() as u128;
+            assert!(actual.abs_diff(exact) <= (us as u128).div_ceil(2));
         }
     }
 }
 
 #[test]
-fn fractional_addition_and_signed_phase_correction_preserve_time() {
-    for measured in [499_939, 500_000, 500_250] {
-        let ratio = RtcRatio::measured(measured).unwrap();
-        for fraction in [0, 1, measured - 1] {
-            for ticks in [0, 1, 320, 8_000_000, 12_000_000] {
-                let expected = fraction as u64 + ticks as u64 * 1024;
-                let actual = ratio.advance(fraction, ticks);
-                assert_eq!(
-                    actual,
-                    (
-                        (expected / measured as u64) as u32,
-                        (expected % measured as u64) as u32
-                    )
-                );
-                for correction in [-4000, -320, -1, 0, 1, 320, 4000] {
-                    let expected = expected as i64 + correction as i64 * 1024;
-                    let adjusted = ratio.adjust(actual, correction);
-                    if expected < 0 {
-                        assert!(adjusted.is_none());
-                    } else {
-                        assert_eq!(
-                            adjusted,
-                            Some((
-                                (expected / measured as i64) as u32,
-                                (expected % measured as i64) as u32
-                            ))
-                        );
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn calibration_removes_the_observed_initial_and_heartbeat_offsets() {
-    let ratio = RtcRatio::measured(499_939).unwrap();
-    let nominal = RtcRatio::nominal();
-    // A sync packet arrives 174 ms after the RTC edge that started scanning.
-    let sync = ratio.split_us(174_000).unwrap();
-    let old = nominal.split_us(174_000).unwrap();
-    let old_hf = (old.0 as u64 * ratio.ticks() as u64 + old.1 as u64) / 1024;
-    let actual_hf = 174_000 * 16;
-    assert!((330..=350).contains(&(actual_hf - old_hf as u32)));
-    let (delta, remainder) = ratio.advance(sync.1, 500_000 * 16);
-    let expected = ratio.split_us(674_000).unwrap();
-    assert_eq!((sync.0 + delta, remainder), expected);
-    // Calibrated 500 ms corresponds to more RTC ticks than the nominal 16,384.
-    assert!(ratio.split_us(500_000).unwrap().0 > 16_384);
-}
-
-#[test]
-fn invalid_measurements_and_unrepresentable_intervals_are_rejected() {
-    assert!(RtcRatio::measured(0).is_none());
-    assert!(RtcRatio::measured(449_999).is_none());
-    assert!(RtcRatio::measured(550_001).is_none());
-    assert!(RtcRatio::nominal().split_us(u32::MAX).is_none());
-}
-
-#[test]
-fn full_width_hf_intervals_and_normalized_remainders_always_fit() {
-    for measured in [450_000, 499_939, 500_000, 550_000] {
-        let ratio = RtcRatio::measured(measured).unwrap();
-        for ticks in [0, 1, measured - 1, measured, u32::MAX - 1, u32::MAX] {
-            let expected = ticks as u64 * 1024;
-            assert_eq!(
-                ratio.split_hf(ticks),
-                (
-                    (expected / measured as u64) as u32,
-                    (expected % measured as u64) as u32,
-                )
-            );
-            for remainder in [0, measured - 1] {
-                let expected = expected + remainder as u64;
-                assert_eq!(
-                    ratio.advance(remainder, ticks),
-                    (
-                        (expected / measured as u64) as u32,
-                        (expected % measured as u64) as u32,
-                    )
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn next_rx_windows_keep_compare_margin_and_residual_drift_in_correct_units() {
-    for measured in [499_750, 499_939, 500_000, 500_250] {
-        let ratio = RtcRatio::measured(measured).unwrap();
-        for remainder in [0, 1, measured - 1] {
-            for elapsed in [0, 30, 32, 16_350, 16_384, 32_768, 65_535] {
-                for drift_hf in [-4000, -16, 0, 16, 4000] {
-                    let (rtc, fraction, loops) = ratio
-                        .next_slot(remainder, elapsed, 1000, 500, drift_hf, 3, 20)
-                        .unwrap();
-                    assert!(rtc >= elapsed + 3);
-                    assert!(fraction < measured);
-                    let correction = drift_hf * loops as i32 / 500;
-                    let expected = remainder as i64
-                        + (loops as i64 * 1000 * 16 + correction as i64 - 20 * 16) * 1024;
-                    assert_eq!(rtc as i64 * measured as i64 + fraction as i64, expected);
-                    // The timestamp's RTC component can safely wrap at 24 bits.
-                    let reference = 0x00ff_fff0u32;
-                    let scheduled = reference.wrapping_add(rtc) & 0x00ff_ffff;
-                    assert_eq!(scheduled.wrapping_sub(reference) & 0x00ff_ffff, rtc);
-                }
-            }
-        }
-    }
+fn calibration_interval_and_reverse_conversions_use_one_mhz() {
+    assert_eq!(CALIBRATION_RTC_TICKS, 32_768 / 2);
     let ratio = RtcRatio::nominal();
-    assert!(ratio.next_slot(0, 65_536, 1000, 500, 0, 3, 20).is_none());
-    assert!(ratio.next_slot(0, 0, 0, 500, 0, 3, 20).is_none());
-    assert!(ratio.next_slot(0, 0, 1000, 0, 0, 3, 20).is_none());
+    assert_eq!(ratio.rtc_to_timer(CALIBRATION_RTC_TICKS), 500_000);
+    assert!((ratio.timer_to_rtc(500_000).to_num::<f64>() - 16_384.0).abs() < 0.0001);
+    for measured in [450_000, 499_939, 500_000, 500_250, 550_000] {
+        let ratio = RtcRatio::measured(measured).unwrap();
+        for rtc in [0, 1, 16_384, 65_536, 0x00ff_ffff] {
+            assert_eq!(
+                ratio.rtc_to_timer(rtc),
+                (rtc as u64 * measured as u64 / 16_384) as u32
+            );
+        }
+        for fraction in [0, 1, u32::MAX / 2, u32::MAX] {
+            let exact_us = fraction as f64 * measured as f64 / (16_384.0 * 4294967296.0);
+            assert!((ratio.fraction_to_timer(fraction) as f64 - exact_us).abs() <= 0.5);
+        }
+    }
+    for invalid in [0, 449_999, 550_001, u32::MAX] {
+        assert!(RtcRatio::measured(invalid).is_none());
+    }
+}
+
+#[test]
+fn repeated_addition_preserves_fraction_without_accumulating_timer_rounding() {
+    let ratio = RtcRatio::measured(499_939).unwrap();
+    let start = Timestamp::from_num(123);
+    let mut time = start;
+    for _ in 0..500 {
+        time += ratio.timer_to_rtc(1000);
+    }
+    assert_eq!(time, start + ratio.timer_to_rtc(500_000));
+    assert!((interval_us(time, start, ratio.measured) - 500_000.0).abs() < 0.002);
+}
+
+#[test]
+fn captures_use_the_new_rtc_edge_and_do_not_add_the_rx_fraction_twice() {
+    let ratio = RtcRatio::measured(499_939).unwrap();
+    let old_scan = Timestamp::from_num(10);
+    let new_window = Timestamp::from_num(0x00ff_fff0u32) + Timestamp::from_num(0.75);
+    let captured = clock::captured_timestamp(new_window, 174_000, ratio);
+    assert!(captured.to_num::<u32>() < 0x00ff_fff0);
+    let edge = new_window.int();
+    assert!((interval_us(captured, edge, ratio.measured) - 174_000.0).abs() < 0.001);
+    assert_eq!(captured, clock::captured_timestamp(edge, 174_000, ratio));
+    assert_ne!(
+        captured,
+        clock::captured_timestamp(old_scan, 174_000, ratio)
+    );
 }

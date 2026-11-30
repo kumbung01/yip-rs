@@ -28,7 +28,7 @@ impl Alive {
     fn is_timeout(&mut self, slot_now: u32) -> bool {
         let limit_slots = TIMEOUT_LIMIT_US_CENTRAL.div_ceil(YIP_SLOTSIZE_US as u32);
 
-        slot_now.wrapping_sub(self.0) >= limit_slots
+        slot_now.wrapping_sub(self.0) > limit_slots
     }
 
     fn update_alive(&mut self, slot_now: u32) {
@@ -94,6 +94,9 @@ pub struct YipCentral {
     turn: usize,
     slots: [Slot; YIP_MAX_LINK_COUNT],
     device: DeviceContext<YipInterruptHandler>,
+    // First slot, last slot, and count of ID 0 polls with no received address.
+    #[cfg(all(feature = "ack-diagnostics", feature = "nrf52840"))]
+    ack_quiet: Option<(u32, u32, u32)>,
 }
 
 #[repr(u8)]
@@ -145,6 +148,10 @@ impl YipCentral {
         }
 
         self.state = CentralState::Idle;
+        #[cfg(all(feature = "ack-diagnostics", feature = "nrf52840"))]
+        {
+            self.ack_quiet = None;
+        }
     }
 
     pub fn setup(&mut self) {
@@ -183,6 +190,8 @@ impl YipCentral {
             state: CentralState::Idle,
             turn: 0,
             device,
+            #[cfg(all(feature = "ack-diagnostics", feature = "nrf52840"))]
+            ack_quiet: None,
             slots: core::array::from_fn(|_| Slot {
                 alive: Alive(0),
                 link: Link::new(),
@@ -307,6 +316,7 @@ impl YipCentral {
     fn timeslot_end(&mut self) {
         let DeviceContext {
             radio,
+            clock: _clock,
             context: ctx,
             ppi,
             ..
@@ -325,15 +335,87 @@ impl YipCentral {
 
         let events = radio.take_interrupt_events();
 
+        #[cfg(all(feature = "ack-diagnostics", feature = "nrf52840"))]
+        if self.turn == usize::from(cfg!(feature = "ack-diagnostics-id1")) {
+            let tx_start = _clock.timer.cc(0).read();
+            let tx_end_us = _clock.timer.cc(2).read().wrapping_sub(tx_start);
+            let address_us = _clock.timer.cc(3).read().wrapping_sub(tx_start);
+            // ADDRESS also fires during TX. Only a capture after TX END is RX.
+            let rx_addr_us = (address_us > tx_end_us).then_some(address_us);
+            let deadline_us = _clock.timer.cc(1).read().wrapping_sub(tx_start);
+            let result = if events.crc_ok {
+                Some("ok")
+            } else if events.crc_error {
+                Some("crc_error")
+            } else if rx_addr_us.is_some() {
+                Some("incomplete")
+            } else if !events.rxready {
+                Some("rx_not_ready")
+            } else {
+                None
+            };
+
+            if result.is_none() {
+                let quiet = self.ack_quiet.get_or_insert((ctx.refslot, ctx.refslot, 0));
+                quiet.1 = ctx.refslot;
+                quiet.2 += 1;
+            }
+            let quiet_due = self.ack_quiet.is_some_and(|(first, last, _)| {
+                last.wrapping_sub(first) >= HEARTBEAT_DURATION_US.div_ceil(YIP_SLOTSIZE_US as u32)
+            });
+            let disconnect_due = !events.crc_ok
+                && matches!(link.state, Connected(..))
+                && alive.is_timeout(ctx.refslot);
+            if result.is_some() || quiet_due || disconnect_due {
+                if let Some((first, last, count)) = self.ack_quiet.take() {
+                    link_diagnostic!(
+                        "ACK_NO_RX id={} first_slot={} last_slot={} count={} last_crc_slot={} age_ms={} link={:?}",
+                        self.turn,
+                        first,
+                        last,
+                        count,
+                        alive.0,
+                        last.wrapping_sub(alive.0) as u64 * YIP_SLOTSIZE_US / 1_000,
+                        link.state
+                    );
+                }
+            }
+            if let Some(result) = result {
+                link_diagnostic!(
+                    "ACK_RX id={} slot={} result={} tx={:?} tx_end_us={} rx_addr_us={:?} deadline_us={} rx_len={} peer_sn={} peer_nesn={} expected_sn={}",
+                    self.turn,
+                    ctx.refslot,
+                    result,
+                    *pkind,
+                    tx_end_us,
+                    rx_addr_us,
+                    deadline_us,
+                    buf.len(),
+                    buf.pdu1.sn(),
+                    buf.pdu1.nesn(),
+                    link.nesn
+                );
+            }
+        }
+
         if !events.crc_ok {
             if matches!(link.state, Connected(..)) {
                 if link.current_tx.is_some() {
                     link.tx_attempts += 1;
                 }
 
-                if alive.is_timeout(ctx.refslot) {
-                    link.state = Disconnected;
-                    ep.conn.signal(Disconnected);
+                if alive.is_timeout(ctx.refslot) && link.try_set_state(Disconnected, &ep.conn) {
+                    link_diagnostic!(
+                        "LINK C TIMEOUT id={} slot={} last_crc_slot={} age_us={} kind={:?} sn={} nesn={} rxready={}",
+                        self.turn,
+                        ctx.refslot,
+                        alive.0,
+                        ctx.refslot.wrapping_sub(alive.0) as u64 * YIP_SLOTSIZE_US,
+                        *pkind,
+                        link.sn,
+                        link.nesn,
+                        events.rxready
+                    );
                     link.reset();
                     rssi.reset();
                     ep.clear();
@@ -344,10 +426,21 @@ impl YipCentral {
             return;
         }
 
+        if matches!(link.state, Disconnected) {
+            link_diagnostic!(
+                "LINK C RX_AFTER_DISCONNECT id={} slot={} last_crc_slot={} age_us={} peer_sn={} peer_nesn={}",
+                self.turn,
+                ctx.refslot,
+                alive.0,
+                ctx.refslot.wrapping_sub(alive.0) as u64 * YIP_SLOTSIZE_US,
+                buf.pdu1.sn(),
+                buf.pdu1.nesn()
+            );
+        }
         alive.update_alive(ctx.refslot);
-        if link.state == Disconnected {
-            link.state = Connected(Normal);
-            ep.conn.signal(Connected(Normal));
+        if !link.try_set_state(Connected(Normal), &ep.conn) {
+            self.prepare_tx();
+            return;
         }
 
         let rssi_sample = radio.get_rssi_sample();
@@ -401,7 +494,8 @@ impl YipCentral {
 
                     if total_len == 0 {
                         link.current_rx = None;
-                        break 'rx;
+                        // A new empty uplink needs the same NESN confirmation as data.
+                        break 'rx_start;
                     }
 
                     let rx_packet = link

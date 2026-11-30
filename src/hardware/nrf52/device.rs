@@ -1,4 +1,4 @@
-use crate::hardware::api::{EguDriver, RadioDriver};
+use crate::hardware::api::RadioDriver;
 use crate::hardware::context::SlotContext;
 use crate::hardware::{
     clock::Nrf52Clock,
@@ -64,16 +64,14 @@ impl<H> DeviceContext<H> {
         let mut radio = Nrf52Radio::new(radio);
         radio.init();
 
-        let mut device = Self {
+        Self {
             radio,
             clock: Nrf52Clock::new(rtc, timer),
             ppi: Nrf52Ppi::new(channels, group.into()),
             egu,
             context,
             _handler: PhantomData,
-        };
-        device.ppi.measure_rtc_ratio(&mut device.clock);
-        device
+        }
     }
 }
 

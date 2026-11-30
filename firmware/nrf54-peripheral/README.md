@@ -34,4 +34,23 @@ Or run `cargo run --release` from this directory with the appropriate nRF54
 probe runner. Logs use defmt RTT, not USB serial. The local memory map reserves
 the KMU SRAM area and is independent of the nRF52 and UF2 firmware layouts.
 
+Clock synchronization uses a 1 MHz TIMER both at runtime and during the
+500 ms GRTC/TIMER calibration inside `yip::peripheral::init()`. Initialization
+waits for HFXO tuning, settles for 50 ms, and captures two GRTC compare events
+500 ms apart through DPPI/PPIB. It waits synchronously; no separate async
+calibration call is needed. A failed calibration stops startup in release
+builds as well. RTT prints `GRTC ratio grtc_us ... timer_ticks ... delta_us ...
+ppm ...` after measuring. Positive ppm means TIMER ticks faster than GRTC.
+
+Each valid connected packet replaces the sync anchor with the programmed GRTC
+compare time plus its TIMER capture (after subtracting the radio address delay),
+converted using the measured ratio. There is no packet-derived drift predictor
+or heartbeat-only update condition. Timestamps use `U52F12`: all 52 GRTC integer
+bits are retained, with 12 fractional bits for conversion. The forward and reverse
+Q1.31 coefficients are computed once; runtime conversion uses multiplication and
+shifts for both received captures and slot intervals. The timestamp fraction is
+preserved until programming the whole-microsecond GRTC compare. Receive
+scheduling uses the shared 30 us base margin plus 70 ppm elapsed
+clock budget, and opens the receive window early for the predicted packet.
+
 Firmware build/link checks do not verify physical radio or ACK timing.

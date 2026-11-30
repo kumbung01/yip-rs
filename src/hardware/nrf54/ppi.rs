@@ -1,8 +1,7 @@
-use crate::hardware::api::egu::{PrepareRx, Rx, TxAck};
-use crate::hardware::api::{EguDriver, PpiDriver};
+use crate::hardware::api::{ClockDriver, EguDriver, PpiDriver};
 use crate::hardware::{
     clock::Nrf54Clock,
-    egu::{Nrf54Egu, Trigger},
+    egu::{HbWait, Nrf54Egu, Rx, Trigger, TxAck},
 };
 use embassy_nrf::{
     Peri,
@@ -96,6 +95,8 @@ impl Nrf54Ppi {
 
     fn clear_all(&mut self) {
         self.clear();
+        #[cfg(feature = "timing-diagnostics")]
+        pac::TIMER10.subscribe_capture(0).write(|w| w.set_en(false));
         cortex_m::asm::dsb();
         if let Some(channel) = self.grtc_channel {
             pac::GRTC
@@ -167,18 +168,99 @@ impl Nrf54Ppi {
         );
     }
 
-    pub(crate) fn calibration_capture(&mut self, clock: &Nrf54Clock, capture: usize) {
-        self.disable();
-        cortex_m::asm::dsb();
-        pac::TIMER10.subscribe_capture(2).write(|w| w.set_en(false));
-        pac::TIMER10.subscribe_capture(3).write(|w| w.set_en(false));
-        self.connect_grtc(clock, &[pac::TIMER10.subscribe_capture(capture)]);
-        self.activate(&[0]);
-    }
+    /// Capture a 500 ms GRTC interval before installing the role's radio routes.
+    pub(crate) fn calibrate_grtc_ratio(&mut self, clock: &mut Nrf54Clock) {
+        use super::clock::ratio::{CALIBRATION_US, GrtcRatio};
+        use embassy_time::Instant;
 
-    pub(crate) fn finish_calibration(&mut self) {
+        const { assert!(crate::config::TIMER_TICKS_PER_US == 1) };
+        let requested = clock.hfclk_requested;
+        let oscillator = pac::CLOCK;
+        let timer = clock.timer.regs();
+        let shorts = timer.shorts().read();
         self.clear_all();
-        pac::TIMER10.subscribe_capture(3).write(|w| w.set_en(false));
+        clock.grtc.disable();
+        timer.tasks_stop().write_value(1);
+        timer.tasks_clear().write_value(1);
+        timer.shorts().write(|_| ());
+        timer.tasks_start().write_value(1);
+
+        if !oscillator.xo().stat().read().state() {
+            oscillator.events_xotuned().write_value(0);
+        }
+        clock.start_hfclk();
+        loop {
+            if oscillator.events_xotunefailed().read() != 0
+                || oscillator.events_xotuneerror().read() != 0
+            {
+                oscillator.events_xotunefailed().write_value(0);
+                oscillator.events_xotuneerror().write_value(0);
+                oscillator.events_xotuned().write_value(0);
+                oscillator.tasks_xotune().write_value(1);
+            }
+            if oscillator.xo().stat().read().state() && oscillator.events_xotuned().read() != 0 {
+                break;
+            }
+            timer.tasks_capture(0).write_value(1);
+            assert!(
+                timer.cc(0).read() < 200_000,
+                "HFXO calibration startup timed out"
+            );
+        }
+        timer.tasks_capture(0).write_value(1);
+        let settled_from = timer.cc(0).read();
+        loop {
+            timer.tasks_capture(0).write_value(1);
+            if timer.cc(0).read().wrapping_sub(settled_from) >= 50_000 {
+                break;
+            }
+        }
+
+        timer.tasks_stop().write_value(1);
+        timer.tasks_clear().write_value(1);
+        timer.cc(2).write_value(0);
+        timer.cc(3).write_value(0);
+        timer.tasks_start().write_value(1);
+        let first = Instant::now().as_micros() + 10_000;
+        // Reuse the owned GRTC channel and the same bridge for both endpoints.
+        // Software rearms the second compare, but timestamps are hardware captures.
+        for (capture, at) in [(2, first), (3, first + CALIBRATION_US as u64)] {
+            self.disable();
+            cortex_m::asm::dsb();
+            timer.subscribe_capture(2).write(|w| w.set_en(false));
+            timer.subscribe_capture(3).write(|w| w.set_en(false));
+            self.connect_grtc(clock, &[timer.subscribe_capture(capture)]);
+            self.activate(&[0]);
+            clock.grtc.set_compare(at);
+            while timer.cc(capture).read() == 0 {
+                timer.tasks_capture(0).write_value(1);
+                assert!(
+                    timer.cc(0).read() < 2_000_000,
+                    "GRTC/TIMER capture timed out"
+                );
+            }
+            assert!(
+                !pac::GRTC.cc(clock.grtc_num()).ccen().read().pastcc(),
+                "GRTC calibration compare armed too late"
+            );
+        }
+        let measured = timer.cc(3).read().wrapping_sub(timer.cc(2).read());
+        let tuned = oscillator.xo().stat().read().state()
+            && oscillator.events_xotuneerror().read() == 0
+            && oscillator.events_xotunefailed().read() == 0;
+
+        self.clear_all();
+        timer.subscribe_capture(3).write(|w| w.set_en(false));
+        clock.grtc.disable();
+        timer.tasks_stop().write_value(1);
+        timer.tasks_clear().write_value(1);
+        timer.shorts().write_value(shorts);
+        if !requested {
+            clock.stop_hfclk();
+        }
+        assert!(tuned, "HFXO changed during GRTC calibration");
+        clock.ratio = GrtcRatio::measured(measured)
+            .expect("GRTC/TIMER calibration outside supported clock range");
     }
 }
 
@@ -322,7 +404,7 @@ impl PpiDriver for Nrf54Ppi {
         self.connect_grtc(
             clock,
             &[
-                egu.subscribe_trigger(Trigger::PrepareRx(PrepareRx::Wake).number()),
+                egu.subscribe_trigger(Trigger::HbWait(HbWait::Wake).number()),
                 egu.subscribe_trigger(Trigger::Rx(Rx::Rxen).number()),
             ],
         );
@@ -372,6 +454,11 @@ impl PpiDriver for Nrf54Ppi {
             &[egu.subscribe_trigger(Trigger::TxAck(TxAck::Done).number())],
         );
         // Both completions reach the SAME TimeslotEnd subscriber.
+        #[cfg(feature = "timing-diagnostics")]
+        timer.subscribe_capture(0).write(|w| {
+            w.set_chidx(self.radio_channels.number(7) as u8);
+            w.set_en(true);
+        });
         Self::connect(
             self.radio_channels.channel(7),
             &[
@@ -390,7 +477,7 @@ impl PpiDriver for Nrf54Ppi {
         );
         Self::connect(
             self.radio_channels.channel(9),
-            &[egu.publish_triggered(Trigger::PrepareRx(PrepareRx::Wake).number())],
+            &[egu.publish_triggered(Trigger::HbWait(HbWait::Wake).number())],
             &[egu.subscribe_trigger(Trigger::Start.number())],
         );
         Self::connect(
@@ -406,7 +493,7 @@ impl PpiDriver for Nrf54Ppi {
         );
     }
 
-    fn configure_peripheral_prepare_rx(&mut self, _clock: &mut Nrf54Clock, _egu: &mut Nrf54Egu) {
+    fn configure_peripheral_hb_wait(&mut self, _clock: &mut Nrf54Clock, _egu: &mut Nrf54Egu) {
         self.clear_peripheral_tx_ack();
         self.activate(&[0, 9]);
     }
@@ -420,6 +507,8 @@ impl PpiDriver for Nrf54Ppi {
 
     fn configure_peripheral_tx_ack(&mut self, _egu: &mut Nrf54Egu) {
         self.clear_peripheral_next_rx();
+        #[cfg(feature = "ack-diagnostics")]
+        pac::RADIO.events_end().write_value(0);
         // Completion must be armed before any START can transmit the ACK.
         self.activate(&[4, 6, 7]);
         // Make ACK data/PACKETPTR writes visible before enabling DMA START.

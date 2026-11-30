@@ -1,4 +1,4 @@
-use crate::hardware::api::{EguDriver, PpiDriver};
+use crate::hardware::api::{ClockDriver, PpiDriver};
 
 use embassy_nrf::{
     Peri,
@@ -13,9 +13,32 @@ use embassy_nrf::{
 use crate::hardware::clock::Nrf52Clock;
 use crate::hardware::egu::{Nrf52Egu, Trigger};
 
-pub(crate) const YIP_PPI_CHANNEL_COUNT: usize = 8;
-// READY fallback uses an EGU event whose interrupt is never enabled.
-const ACK_START: usize = 3;
+pub(crate) const YIP_PPI_CHANNEL_COUNT: usize = 12;
+
+// Connected peripheral routes. `configure_rx` installs them once after sync;
+// each phase then only writes the group membership and the channel enable mask.
+const HB_WAKE: usize = 0;
+const RX_START: usize = 1;
+const RX_ENABLE: usize = 2;
+const RX_ADDRESS: usize = 3;
+const RX_TIMEOUT: usize = 4;
+const RX_CRCERROR: usize = 5;
+const RX_CRCOK: usize = 6;
+const RX_COMPLETE: usize = 7;
+const ACK_TXEN: usize = 8;
+const ACK_DONE: usize = 9;
+const ACK_READY: usize = 10;
+const ACK_FALLBACK: usize = 11;
+
+/// PPI channel masks for the connected peripheral phases.
+#[derive(Default)]
+struct PeripheralRoutes {
+    hb_wake: u32,
+    rx: u32,
+    rx_group: u32,
+    ack_done: u32,
+    ack_start: u32,
+}
 pub(crate) type PpiChannel<'d> = Peri<'d, AnyConfigurableChannel>;
 pub(crate) type PpiGroup<'d> = Peri<'d, AnyGroup>;
 
@@ -32,6 +55,7 @@ pub(crate) struct Nrf52Ppi {
     group: PpiGroup<'static>,
     completion_group: Option<PpiGroup<'static>>,
     completion_mask: u32,
+    routes: PeripheralRoutes,
 }
 
 impl Nrf52Ppi {
@@ -50,6 +74,7 @@ impl Nrf52Ppi {
             group: group.into(),
             completion_group: None,
             completion_mask: 0,
+            routes: PeripheralRoutes::default(),
         };
         this.clear_all();
         this
@@ -104,22 +129,40 @@ impl Nrf52Ppi {
         pac::PPI.chenset().write_value(Chen(channels));
     }
 
-    /// One startup measurement, before any radio routes are installed.
-    pub(crate) fn measure_rtc_ratio(&mut self, clock: &mut Nrf52Clock) {
-        use embassy_nrf::{
-            rtc::{CompareChannel, Interrupt},
-            timer::Frequency,
-        };
+    fn channel_mask(&self, channels: &[usize]) -> u32 {
+        channels
+            .iter()
+            .fold(0, |mask, &channel| mask | (1u32 << self.channels[channel].number()))
+    }
+
+    fn set_group(&self, channels: u32) {
+        pac::PPI.chg(self.group.number()).write(|w| w.0 = channels);
+    }
+
+    /// Measure RTC/TIMER synchronously before installing radio routes.
+    pub(crate) fn calibrate_rtc_ratio(&mut self, clock: &mut Nrf52Clock) {
+        use super::rtc_ratio::CALIBRATION_RTC_TICKS;
+        use embassy_nrf::rtc::{CompareChannel, Interrupt};
+
+        const {
+            assert!(crate::config::TIMER_TICKS_PER_US == 1);
+            assert!(crate::config::RTC_TICK_HZ == 32_768);
+        }
+
+        let hfclk_requested = pac::CLOCK.hfclkrun().read().status();
+        clock.start_hfclk();
+        while pac::CLOCK.hfclkstat().read().src() != pac::clock::vals::HfclkstatSrc::Xtal {
+            core::hint::spin_loop();
+        }
 
         self.clear_all();
         clock.rtc.disable();
         clock.timer.stop();
         clock.timer.clear();
-        clock.timer.set_frequency(Frequency::F16MHz);
         let rtc = clock.rtc.regs();
         let timer = clock.timer.regs();
         let start = crate::config::rtc_wrap(clock.rtc.read().wrapping_add(8));
-        let end = crate::config::rtc_wrap(start.wrapping_add(1024));
+        let end = crate::config::rtc_wrap(start.wrapping_add(CALIBRATION_RTC_TICKS));
         clock
             .rtc
             .set_compare(CompareChannel::_1, start)
@@ -140,18 +183,19 @@ impl Nrf52Ppi {
         clock.timer.start();
         clock.rtc.enable();
 
-        // Captures are hardware driven. A one-second HF deadline also detects a missing LF clock.
-        let measured = loop {
-            let last = timer.cc(3).read();
-            if last != 0 {
-                break Some(last.wrapping_sub(timer.cc(2).read()));
+        let last = loop {
+            let captured = timer.cc(3).read();
+            if captured != 0 {
+                break captured;
             }
             timer.tasks_capture(0).write_value(1);
-            if timer.cc(0).read() >= 16_000_000 {
-                break None;
-            }
+            assert!(
+                timer.cc(0).read() < 1_000_000,
+                "RTC/HF calibration timed out"
+            );
             core::hint::spin_loop();
         };
+        let measured = last.wrapping_sub(timer.cc(2).read());
 
         self.clear_all();
         clock.rtc.disable_event(Interrupt::Compare1);
@@ -162,10 +206,11 @@ impl Nrf52Ppi {
         rtc.tasks_clear().write_value(1);
         clock.timer.stop();
         clock.timer.clear();
-        clock.timer.set_frequency(crate::config::TIMER_FREQUENCY);
-        clock.ratio =
-            super::rtc_ratio::RtcRatio::measured(measured.expect("RTC/HF calibration timed out"))
-                .expect("RTC/HF calibration outside supported clock range");
+        if !hfclk_requested {
+            clock.stop_hfclk();
+        }
+        clock.ratio = super::rtc_ratio::RtcRatio::measured(measured)
+            .expect("RTC/HF calibration outside supported clock range");
     }
 }
 
@@ -277,6 +322,11 @@ impl PpiDriver for Nrf52Ppi {
 
         // A PPI channel has one fork; use a spare channel for the second group.
         self.connect(6, timer.events_compare(0), completion_enable, None);
+
+        // Unlike the TX-only END capture, keep ADDRESS capture active through RX.
+        // Scheduling uses CC3 only after these channels have been disabled.
+        #[cfg(feature = "ack-diagnostics")]
+        self.connect(7, radio.events_address(), timer.tasks_capture(3), None);
     }
 
     fn configure_sync(&mut self, _clock: &mut Nrf52Clock, _egu: &mut Nrf52Egu) {
@@ -310,41 +360,19 @@ impl PpiDriver for Nrf52Ppi {
         self.enable_channels(channels);
     }
 
-    fn configure_rx(&mut self, _clock: &mut Nrf52Clock, _egu: &mut Nrf52Egu) {
-        // nRF52 still installs its routes per phase. Leave sync disarmed
-        // before the role schedules its first connected receive window.
-        self.clear();
-    }
-
-    fn configure_peripheral_prepare_rx(&mut self, _clock: &mut Nrf52Clock, _egu: &mut Nrf52Egu) {
-        let rtc = _clock.rtc.regs();
-        let egu = _egu.regs();
-
-        self.clear();
-
-        let channels = self.connect(
-            0,
-            rtc.events_compare(0),
-            egu.tasks_trigger(Trigger::Start.number()),
-            None,
-        );
-
-        self.enable_channels(channels);
-    }
-
-    fn configure_peripheral_next_rx(&mut self, _clock: &mut Nrf52Clock, _egu: &mut Nrf52Egu) {
+    fn configure_rx(&mut self, clock: &mut Nrf52Clock, egu: &mut Nrf52Egu) {
         let ppi = pac::PPI;
         let radio = pac::RADIO;
-        let timer = _clock.timer.regs();
-        let rtc = _clock.rtc.regs();
-        let egu = _egu.regs();
+        let timer = clock.timer.regs();
+        let rtc = clock.rtc.regs();
+        let egu = egu.regs();
 
         let timeslot_end = Trigger::TimeslotEnd.number();
-
         let group_num = self.group.number();
-        let task_group_enable = ppi.tasks_chg(group_num).en();
-        let task_group_disable = ppi.tasks_chg(group_num).dis();
+        let group_enable = ppi.tasks_chg(group_num).en();
+        let group_disable = ppi.tasks_chg(group_num).dis();
 
+        // Sync reuses the low channels, so install every connected route here.
         self.clear();
 
         // RX starts automatically; ACK TX waits in TXIDLE until its buffer
@@ -355,103 +383,131 @@ impl PpiDriver for Nrf52Ppi {
             w.set_rxready_start(true);
         });
 
-        // rtc.comp0 -> (timer.start, group.en)
-        let mut channels = self.connect(
-            0,
+        // Heartbeat wait: rtc.comp0 -> egu.trigger(start)
+        self.connect(
+            HB_WAKE,
+            rtc.events_compare(0),
+            egu.tasks_trigger(Trigger::Start.number()),
+            None,
+        );
+
+        // RX window: rtc.comp0 -> (timer.start, group.en)
+        self.connect(
+            RX_START,
             rtc.events_compare(0),
             timer.tasks_start(),
-            Some(task_group_enable),
+            Some(group_enable),
         );
+        self.connect(RX_ENABLE, timer.events_compare(0), radio.tasks_rxen(), None);
+        self.connect(RX_ADDRESS, radio.events_address(), timer.tasks_capture(2), None);
 
-        channels |= self.connect(1, timer.events_compare(0), radio.tasks_rxen(), None);
-        self.include_group(1);
-
-        // radio.rxaddr -> timer.capture2
-        channels |= self.connect(2, radio.events_address(), timer.tasks_capture(2), None);
-        self.include_group(2);
-
-        // (timer.comp1 || radio.crcerror) -> (egu.trigger(timeslot_end) -> SWI, group.dis)
-        channels |= self.connect(
-            3,
+        // (timer.comp1 || radio.crcerror) -> (egu.trigger(timeslot_end), group.dis)
+        self.connect(
+            RX_TIMEOUT,
             timer.events_compare(1),
             egu.tasks_trigger(timeslot_end),
-            Some(task_group_disable),
+            Some(group_disable),
         );
-        self.include_group(3);
-        channels |= self.connect(
-            4,
+        self.connect(
+            RX_CRCERROR,
             radio.events_crcerror(),
             egu.tasks_trigger(timeslot_end),
-            Some(task_group_disable),
+            Some(group_disable),
         );
-
-        // radio.crcok -> egu.trigger(timeslot_end)
-        channels |= self.connect(
-            5,
+        self.connect(
+            RX_CRCOK,
             radio.events_crcok(),
             egu.tasks_trigger(timeslot_end),
             None,
         );
 
-        // egu.triggered(timeslot_end) -> radio.disable, timer.shutdown
-        channels |= self.connect(
-            6,
+        // egu.triggered(timeslot_end) -> (radio.disable, timer.shutdown)
+        self.connect(
+            RX_COMPLETE,
             egu.events_triggered(timeslot_end),
             radio.tasks_disable(),
             Some(timer.tasks_shutdown()),
         );
 
         // radio.disabled -> (radio.txen, group.dis)
-        channels |= self.connect(
-            7,
+        self.connect(
+            ACK_TXEN,
             radio.events_disabled(),
             radio.tasks_txen(),
-            Some(task_group_disable),
+            Some(group_disable),
         );
-        self.include_group(7);
 
-        self.enable_channels(channels);
+        // ACK: radio.disabled -> egu.trigger(timeslot_end)
+        self.connect(
+            ACK_DONE,
+            radio.events_disabled(),
+            egu.tasks_trigger(timeslot_end),
+            None,
+        );
+
+        // One-shot START from READY or the software fallback.
+        self.connect(
+            ACK_READY,
+            radio.events_txready(),
+            radio.tasks_start(),
+            Some(group_disable),
+        );
+        self.connect(
+            ACK_FALLBACK,
+            egu.events_triggered(Trigger::AckStart.number()),
+            radio.tasks_start(),
+            Some(group_disable),
+        );
+
+        self.routes = PeripheralRoutes {
+            hb_wake: self.channel_mask(&[HB_WAKE]),
+            rx: self.channel_mask(&[
+                RX_START,
+                RX_ENABLE,
+                RX_ADDRESS,
+                RX_TIMEOUT,
+                RX_CRCERROR,
+                RX_CRCOK,
+                RX_COMPLETE,
+                ACK_TXEN,
+            ]),
+            rx_group: self.channel_mask(&[RX_ENABLE, RX_ADDRESS, RX_TIMEOUT, ACK_TXEN]),
+            ack_done: self.channel_mask(&[ACK_DONE]),
+            ack_start: self.channel_mask(&[ACK_READY, ACK_FALLBACK]),
+        };
+    }
+
+    fn configure_peripheral_hb_wait(&mut self, _clock: &mut Nrf52Clock, _egu: &mut Nrf52Egu) {
+        self.disable();
+        self.enable_channels(self.routes.hb_wake);
+    }
+
+    fn configure_peripheral_next_rx(&mut self, _clock: &mut Nrf52Clock, _egu: &mut Nrf52Egu) {
+        self.disable();
+        self.set_group(self.routes.rx_group);
+        self.enable_channels(self.routes.rx);
     }
 
     fn configure_peripheral_tx_ack(&mut self, _egu: &mut Nrf52Egu) {
         let radio = pac::RADIO;
         let egu = _egu.regs();
 
-        self.clear();
+        self.disable();
+        self.enable_channels(self.routes.ack_done);
 
-        let completion = self.connect(
-            0,
-            radio.events_disabled(),
-            egu.tasks_trigger(Trigger::TimeslotEnd.number()),
-            None,
-        );
-
-        self.enable_channels(completion);
-
-        egu.events_triggered(ACK_START).write_value(0);
-        let group_disable = pac::PPI.tasks_chg(self.group.number()).dis();
-        self.include_group(1);
-        self.include_group(2);
-        let mut start = self.connect(
-            1,
-            radio.events_txready(),
-            radio.tasks_start(),
-            Some(group_disable),
-        );
-        start |= self.connect(
-            2,
-            egu.events_triggered(ACK_START),
-            radio.tasks_start(),
-            Some(group_disable),
-        );
+        egu.events_triggered(Trigger::AckStart.number()).write_value(0);
+        // RX END must not be mistaken for completion of the upcoming ACK.
+        #[cfg(feature = "ack-diagnostics")]
+        radio.events_end().write_value(0);
+        self.set_group(self.routes.ack_start);
 
         // Make ACK buffer/register writes visible before permitting DMA START.
         cortex_m::asm::dsb();
-        self.enable_channels(start);
+        self.enable_channels(self.routes.ack_start);
         // READY may have occurred before the PPI route was enabled. Use the
         // same one-shot group so hardware and fallback cannot start twice.
         if radio.state().read().state() == pac::radio::vals::State::TxIdle {
-            egu.tasks_trigger(ACK_START).write_value(1);
+            egu.tasks_trigger(Trigger::AckStart.number()).write_value(1);
         }
     }
 }

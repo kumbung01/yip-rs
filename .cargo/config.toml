@@ -16,6 +16,7 @@ runner = [
     "probe-rs", "run",
     "--chip", "nRF54LM20A",
     "--probe", "1366:1068:001051865026",
+    "--verify",
     "--log-format", "[{L}] {m:<50}: {s}",
     "--no-location"
 ]
