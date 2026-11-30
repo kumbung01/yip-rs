@@ -15,6 +15,13 @@ impl RtcRatio {
         Self::from_ticks(500_000)
     }
 
+    /// TIMER ticks measured over the calibration interval (tests only; the
+    /// field stays private so it cannot diverge from the derived coefficient).
+    #[cfg(test)]
+    pub(crate) fn measured_ticks(self) -> u32 {
+        self.measured
+    }
+
     const fn from_ticks(measured: u32) -> Self {
         // Only calibration divides by the measured value. Round the coefficient
         // to nearest; runtime conversion is a single 32 x 32 -> 64 bit product.

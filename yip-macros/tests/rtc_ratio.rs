@@ -1,3 +1,6 @@
+// The included clock module has ARM-only users of some items.
+#![allow(dead_code)]
+
 // Exercise production timestamp conversion on the host against exact wide arithmetic.
 // Supply the default margin policy without importing the MCU-dependent config module.
 mod config {
@@ -24,7 +27,7 @@ fn conversion_error_is_bounded_for_all_supported_calibrations() {
     // A rounded Q0.32 coefficient contributes <= half a fractional bit per us.
     for measured in 450_000..=550_000 {
         let ratio = RtcRatio::measured(measured).unwrap();
-        assert_eq!(ratio.measured, measured);
+        assert_eq!(ratio.measured_ticks(), measured);
         for us in [0, 1, 31, 250_000, 500_000, 2_000_000, u32::MAX] {
             let exact = ((us as u128 * CALIBRATION_RTC_TICKS as u128) << 32) / measured as u128;
             let actual = ratio.timer_to_rtc(us).to_bits() as u128;
@@ -66,7 +69,7 @@ fn repeated_addition_preserves_fraction_without_accumulating_timer_rounding() {
         time += ratio.timer_to_rtc(1000);
     }
     assert_eq!(time, start + ratio.timer_to_rtc(500_000));
-    assert!((interval_us(time, start, ratio.measured) - 500_000.0).abs() < 0.002);
+    assert!((interval_us(time, start, ratio.measured_ticks()) - 500_000.0).abs() < 0.002);
 }
 
 #[test]
@@ -77,7 +80,7 @@ fn captures_use_the_new_rtc_edge_and_do_not_add_the_rx_fraction_twice() {
     let captured = clock::captured_timestamp(new_window, 174_000, ratio);
     assert!(captured.to_num::<u32>() < 0x00ff_fff0);
     let edge = new_window.int();
-    assert!((interval_us(captured, edge, ratio.measured) - 174_000.0).abs() < 0.001);
+    assert!((interval_us(captured, edge, ratio.measured_ticks()) - 174_000.0).abs() < 0.001);
     assert_eq!(captured, clock::captured_timestamp(edge, 174_000, ratio));
     assert_ne!(
         captured,
