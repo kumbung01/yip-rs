@@ -28,7 +28,9 @@ async fn main(spawner: Spawner) {
 
     let p = embassy_nrf::init(config);
 
-    let seed = 0;
+    // Random per boot so Sync epochs differ across central reboots.
+    let seed = embassy_nrf::crypto::rng::Rng::new_blocking(p.CRYPTO_RNG).blocking_next_u32();
+    defmt::info!("YIP seed {=u32:#010x}", seed);
 
     bind_interrupts!(
         struct Irqs {

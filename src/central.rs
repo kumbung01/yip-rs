@@ -42,10 +42,13 @@ struct Slot {
     pub alive: Alive,
     pub txbuf: PacketBuffer,
     pub pkind: PacketKind,
+    /// Sent in Sync; advanced on every link reset and never cleared.
+    pub epoch: u8,
 }
 
 impl Slot {
     fn reset(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
         self.link.reset();
         self.rssi.reset();
         self.alive = Alive(0);
@@ -186,18 +189,21 @@ impl YipCentral {
     pub(crate) fn new(device: DeviceContext<YipInterruptHandler>, pipes: usize) -> Self {
         debug_assert!(pipes <= YIP_MAX_LINK_COUNT);
 
+        let seed = device.context.refslot;
         let mut central = Self {
             state: CentralState::Idle,
             turn: 0,
             device,
             #[cfg(all(feature = "ack-diagnostics", feature = "nrf52840"))]
             ack_quiet: None,
-            slots: core::array::from_fn(|_| Slot {
+            slots: core::array::from_fn(|i| Slot {
                 alive: Alive(0),
                 link: Link::new(),
                 rssi: RssiState::new(),
                 txbuf: PacketBuffer::new(),
                 pkind: PacketKind::Empty,
+                // A random seed keeps epochs distinct across central reboots.
+                epoch: seed.wrapping_add(i as u32) as u8,
             }),
         };
 
@@ -231,6 +237,7 @@ impl YipCentral {
             rssi,
             txbuf: buf,
             pkind: ptype,
+            epoch,
             ..
         } = &mut self.slots[self.turn];
         let ep = CHANNELS.link_ep(self.turn);
@@ -252,6 +259,7 @@ impl YipCentral {
                     refslot: ctx.refslot,
                     slot_ticks: ctx.slot_ticks,
                     pipes: ctx.pipes as u8,
+                    epoch: *epoch,
                 });
 
                 *ptype = PacketKind::Control;
@@ -330,6 +338,7 @@ impl YipCentral {
             alive,
             txbuf: buf,
             pkind,
+            epoch,
         } = &mut self.slots[self.turn];
         let ep = CHANNELS.link_ep(self.turn);
 
@@ -416,6 +425,7 @@ impl YipCentral {
                         link.nesn,
                         events.rxready
                     );
+                    *epoch = epoch.wrapping_add(1);
                     link.reset();
                     rssi.reset();
                     ep.clear();

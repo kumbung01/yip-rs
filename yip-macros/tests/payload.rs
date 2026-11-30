@@ -10,23 +10,25 @@ use payload::{ControlHeader, ControlCommand, DownHeader, Payload, SyncPacket, Up
 
 #[test]
 fn sync_has_exact_little_endian_wire_layout() {
-    assert_eq!(SyncPacket::SIZE, 9);
+    assert_eq!(SyncPacket::SIZE, 10);
     let packet = SyncPacket {
         refslot: 0x12345678,
         slot_ticks: 250_000,
         pipes: 2,
+        epoch: 0xA5,
     };
     let mut bytes = [0; SyncPacket::SIZE];
     packet.encode(&mut bytes);
-    assert_eq!(bytes, [0x78, 0x56, 0x34, 0x12, 0x90, 0xd0, 0x03, 0, 2]);
+    assert_eq!(bytes, [0x78, 0x56, 0x34, 0x12, 0x90, 0xd0, 0x03, 0, 2, 0xA5]);
     let decoded = SyncPacket::decode(&bytes).unwrap();
     assert_eq!(decoded.refslot, 0x12345678);
     assert_eq!(decoded.slot_ticks, 250_000);
     assert_eq!(decoded.pipes, 2);
+    assert_eq!(decoded.epoch, 0xA5);
     for len in 0..SyncPacket::SIZE {
         assert!(SyncPacket::decode(&bytes[..len]).is_err());
     }
-    assert!(SyncPacket::decode(&[0; 10]).is_err());
+    assert!(SyncPacket::decode(&[0; 11]).is_err());
 }
 
 #[test]
@@ -60,17 +62,17 @@ fn control_is_one_byte_and_rejects_invalid_discriminants() {
 
 #[test]
 fn encoding_supports_unaligned_destination_and_preserves_surrounding_bytes() {
-    let mut bytes = [0xa5; 11];
-    SyncPacket { refslot: 0x12345678, slot_ticks: 250_000, pipes: 2 }
-        .encode(&mut bytes[1..10]);
-    assert_eq!(bytes, [0xa5, 0x78, 0x56, 0x34, 0x12, 0x90, 0xd0, 3, 0, 2, 0xa5]);
+    let mut bytes = [0xa5; 12];
+    SyncPacket { refslot: 0x12345678, slot_ticks: 250_000, pipes: 2, epoch: 7 }
+        .encode(&mut bytes[1..11]);
+    assert_eq!(bytes, [0xa5, 0x78, 0x56, 0x34, 0x12, 0x90, 0xd0, 3, 0, 2, 7, 0xa5]);
 }
 
 #[test]
 fn short_destination_is_rejected_before_writing() {
     let mut bytes = [0xa5; 8];
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        SyncPacket { refslot: 1, slot_ticks: 500, pipes: 2 }.encode(&mut bytes);
+        SyncPacket { refslot: 1, slot_ticks: 500, pipes: 2, epoch: 0 }.encode(&mut bytes);
     }));
     assert!(result.is_err());
     assert_eq!(bytes, [0xa5; 8]);
@@ -120,12 +122,13 @@ fn nested_generic_tuple_unit_and_explicit_enum_layouts() {
 #[test]
 fn decoding_supports_unaligned_input_and_checks_lengths() {
     #[repr(align(4))]
-    struct Aligned([u8; 11]);
-    let bytes = Aligned([0xa5, 0x78, 0x56, 0x34, 0x12, 0x90, 0xd0, 3, 0, 2, 0xa5]);
-    let packet = SyncPacket::decode(&bytes.0[1..10]).unwrap();
+    struct Aligned([u8; 12]);
+    let bytes = Aligned([0xa5, 0x78, 0x56, 0x34, 0x12, 0x90, 0xd0, 3, 0, 2, 7, 0xa5]);
+    let packet = SyncPacket::decode(&bytes.0[1..11]).unwrap();
     assert_eq!(packet.refslot, 0x12345678);
     assert_eq!(packet.slot_ticks, 250_000);
     assert_eq!(packet.pipes, 2);
+    assert_eq!(packet.epoch, 7);
     assert_eq!(u32::decode(&bytes.0[1..5]), Ok(0x12345678));
     assert!(u32::decode(&bytes.0[1..4]).is_err());
     assert!(u32::decode(&bytes.0[1..6]).is_err());

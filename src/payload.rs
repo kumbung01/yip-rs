@@ -94,6 +94,9 @@ pub(crate) struct SyncPacket {
     pub(crate) refslot: u32,
     pub(crate) slot_ticks: u32,
     pub(crate) pipes: u8,
+    /// Changes whenever central resets this link. A connected peripheral that
+    /// receives a Sync with a different epoch knows central dropped the link.
+    pub(crate) epoch: u8,
 }
 
 #[repr(u8)]

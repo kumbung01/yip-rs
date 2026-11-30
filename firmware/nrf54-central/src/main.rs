@@ -28,7 +28,9 @@ async fn main(spawner: Spawner) {
 
     let p = embassy_nrf::init(config);
 
-    let seed = 0;
+    // Random per boot so Sync epochs differ across central reboots.
+    let seed = embassy_nrf::crypto::rng::Rng::new_blocking(p.CRYPTO_RNG).blocking_next_u32();
+    defmt::info!("YIP seed {=u32:#010x}", seed);
 
     bind_interrupts!(
         struct Irqs {
@@ -128,6 +130,11 @@ async fn process_message(rx: &mut YipReader, tx: &mut YipWriter, id: usize) {
                 let _ = tx.try_write(arr.as_slice());
             }
             Either::Second(_packet) => {
+                let data = _packet.as_slice();
+                let value = data
+                    .get(..4)
+                    .map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+                defmt::info!("id {} rx {} bytes value {}", id, data.len(), value);
                 // let bt = u32::from_le_bytes(packet.as_slice()[..4].try_into().unwrap());
                 // defmt::info!("id {}: 버튼 {} 눌림", id, bt);
                 // defmt::info!("id: {}, data: {}", id, _packet.as_slice());

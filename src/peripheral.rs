@@ -148,6 +148,8 @@ impl Slot {
 pub struct YipPeripheral {
     timing: Timing,
     idle_heartbeats: u8,
+    // Epoch of the Sync this connection started from.
+    sync_epoch: u8,
     state: PeripheralState,
     slot: Slot,
     rxbuf: PacketBuffer,
@@ -376,6 +378,7 @@ impl YipPeripheral {
         Self {
             timing: Timing::default(),
             idle_heartbeats: 0,
+            sync_epoch: 0,
             state: PeripheralState::Idle,
             id: id,
             device,
@@ -492,6 +495,7 @@ impl YipPeripheral {
         tm.is_hb = false;
 
         ctx.refslot = sync_packet.refslot;
+        self.sync_epoch = sync_packet.epoch;
 
         self.slot.link.sn = rxbuf.pdu1.sn();
         self.slot.link.nesn = rxbuf.pdu1.nesn();
@@ -709,6 +713,36 @@ impl YipPeripheral {
             );
             return;
         };
+
+        // Central keeps sending Sync until it accepts our first uplink; those
+        // carry our epoch and are handled below as a normal handshake. A
+        // different epoch means central reset the link: drop it without
+        // ACKing or committing the pending TX.
+        let central_reset = rx_packet_type == PacketType::Control
+            && body
+                .as_slice()
+                .split_first()
+                .filter(|&(&cmd, _)| ControlCommand::try_from(cmd) == Ok(ControlCommand::Sync))
+                .and_then(|(_, sync)| SyncPacket::decode(sync).ok())
+                .is_some_and(|sync| sync.epoch != self.sync_epoch);
+        if central_reset {
+            if link.try_set_state(Disconnected, &ep.conn) {
+                link_diagnostic!(
+                    "LINK P CENTRAL_RESET id={} slot={} epoch={}",
+                    self.id,
+                    tm.slot_now,
+                    self.sync_epoch
+                );
+                self.resync();
+            } else {
+                // Retry once the app consumes the previous state. RX DISABLED
+                // already started TX ramp-up; disarm it before disabling.
+                ppi.disable();
+                radio.disable();
+                self.prepare_next_rx();
+            }
+            return;
+        }
 
         let rx_outcome: Option<(CurrentRx, &[u8])> = 'rx_retry: {
             if is_retransmit_payload {

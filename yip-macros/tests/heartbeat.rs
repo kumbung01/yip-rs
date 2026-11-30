@@ -103,6 +103,17 @@ mod central {
         pub fn alive(&self) -> u32 {
             self.slots[0].alive.0
         }
+        /// Central-side link reset, as on timeout or stop(): new epoch, Sync again.
+        pub fn reset_link(&mut self) {
+            self.slots[0].reset();
+            CHANNELS.link_ep(0).clear();
+            self.prepare_tx();
+        }
+        /// Central has not accepted the peripheral yet: Sync with the same epoch.
+        pub fn handshake(&mut self) {
+            self.slots[0].link.reset();
+            self.prepare_tx();
+        }
         pub fn connected(&self) -> bool {
             matches!(self.slots[0].link.state, Connected(_))
         }
@@ -155,6 +166,12 @@ mod peripheral {
         }
         pub fn radio_stops(&self) -> usize {
             self.device.radio.stops
+        }
+        pub fn scanning(&self) -> bool {
+            self.state == PeripheralState::Syncing
+        }
+        pub fn connected(&self) -> bool {
+            matches!(self.slot.link.state, Connected(_))
         }
         pub fn retries(&self) -> u32 {
             self.slot.link.tx_attempts.into()
@@ -366,4 +383,55 @@ fn fragmented_bidirectional_data_still_completes_once_with_packet_loss() {
     let [ep] = YipPeripheral::session_endpoints();
     assert_eq!(ep.rx.try_receive().unwrap().as_ref(), down);
     assert!(ep.rx.try_receive().is_none());
+}
+
+#[test]
+fn central_reset_sync_disconnects_peripheral_without_acking_pending_data() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut c, mut p) = (
+        YipCentral::test_peer(false),
+        YipPeripheral::test_peer(false),
+    );
+    exchange(&mut c, &mut p, true, true, true);
+    exchange(&mut c, &mut p, true, true, false);
+    let [ep] = YipPeripheral::session_endpoints();
+    enqueue(ep, &(50..90).collect::<Vec<u8>>());
+    c.jump(998);
+    // The first fragment's uplink is lost, then central resets the link.
+    exchange(&mut c, &mut p, true, false, false).unwrap();
+    c.reset_link();
+    let response = exchange(&mut c, &mut p, true, true, false);
+    assert!(response.is_none(), "a reset Sync must not be acknowledged");
+    assert!(p.scanning(), "peripheral must rescan after central reset");
+    assert!(!p.connected());
+    assert!(!c.connected());
+    let [ep] = YipPeripheral::session_endpoints();
+    assert_eq!(
+        ep.conn.channel.try_receive().ok(),
+        Some(link::LinkState::Disconnected),
+        "the peripheral app must see the disconnect"
+    );
+}
+
+#[test]
+fn handshake_sync_with_same_epoch_is_acknowledged() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut c, mut p) = (
+        YipCentral::test_peer(false),
+        YipPeripheral::test_peer(false),
+    );
+    c.handshake();
+    // First handshake uplink is lost; central repeats the same Sync.
+    exchange(&mut c, &mut p, true, false, false).unwrap();
+    assert!(!c.connected());
+    exchange(&mut c, &mut p, true, true, false).unwrap();
+    assert!(c.connected(), "central accepts the handshake reply");
+    assert!(p.connected());
+    let [ep] = YipCentral::session_endpoints();
+    enqueue(ep, &[7, 7, 7]);
+    for _ in 0..4 {
+        exchange(&mut c, &mut p, true, true, false);
+    }
+    let [ep] = YipPeripheral::session_endpoints();
+    assert_eq!(ep.rx.try_receive().unwrap().as_ref(), &[7, 7, 7]);
 }
