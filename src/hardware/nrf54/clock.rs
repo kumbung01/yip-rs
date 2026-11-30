@@ -152,8 +152,11 @@ impl ClockDriver for Nrf54Clock {
     type Timing = Timing;
 
     fn start_central(&mut self) {
-        // self.timer.cc(0).short_compare_stop();
-        // self.timer.cc(0).short_compare_clear();
+        // Slots are counted from `ts` on the shared GRTC, which keeps running
+        // while stopped. Restart the count from now, as nRF52 does by clearing
+        // its slot timer; otherwise a start long after boot or a previous stop
+        // truncates `now - ts` to u32 and schedules compares in the past.
+        self.ts = Timestamp::from_num(Instant::now().as_micros());
     }
 
     fn stop_central(&mut self) {
