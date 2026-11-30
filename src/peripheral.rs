@@ -393,14 +393,13 @@ impl YipPeripheral {
         }
     }
 
-    /// Tear down the link and rescan. The app is always told: an unconsumed
-    /// earlier transition is replaced by `Disconnected`.
+    /// Tear down the link, tell the app, and rescan.
     fn resync(&mut self) {
         #[cfg(feature = "retry-diagnostics")]
         record_retry_window(1 << 5);
         self.slot
             .link
-            .force_set_state(Disconnected, &CHANNELS.link_ep(0).conn);
+            .set_state(Disconnected, &CHANNELS.link_ep(0).rx);
         self.device.ppi.clear();
         self.device.radio.disable();
         self.slot.reset();
@@ -512,10 +511,7 @@ impl YipPeripheral {
 
         let ep = CHANNELS.link_ep(0);
 
-        if !self.slot.link.try_set_state(Connected(Normal), &ep.conn) {
-            self.sync_start();
-            return;
-        }
+        self.slot.link.set_state(Connected(Normal), &ep.rx);
 
         link_diagnostic!(
             "LINK P SYNC id={} slot={} loop_us={} sn={} nesn={}",

@@ -27,7 +27,7 @@ pub use central::YipCentral;
 pub use hardware::device::*;
 #[doc(hidden)]
 pub use packet::{Packet, PacketHandle};
-pub use session::{YipConnectionListener, YipReader, YipSession, YipWriter};
+pub use session::{YipEvent, YipReader, YipSession, YipWriter};
 
 use embassy_nrf::pac;
 use embassy_sync::once_lock::OnceLock;

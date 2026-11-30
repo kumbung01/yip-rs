@@ -32,7 +32,7 @@ async fn main(spawner: Spawner) {
 }
 #[embassy_executor::task(pool_size = PIPES)]
 async fn reader(session: YipSession) {
-    let (rx, _, _) = session.split();
+    let (rx, _) = session.split();
     loop {
         let _ = rx.read().await;
     }

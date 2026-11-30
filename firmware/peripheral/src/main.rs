@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 use defmt_rtt as _;
-use embassy_futures::select::{Either4, select4};
+use embassy_futures::select::{Either3, Either4, select3, select4};
 use embassy_time::{Duration, Instant, Timer};
 
 use embassy_nrf::bind_interrupts;
@@ -10,7 +10,7 @@ use embassy_sync::channel::Channel;
 use yip::DeviceContext;
 use yip::YipSession;
 
-use yip::YipWriter;
+use yip::{YipEvent, YipWriter};
 use yip::ppi_channels;
 
 use embassy_executor::Spawner;
@@ -67,7 +67,7 @@ async fn main(spawner: Spawner) {
 #[embassy_executor::task(pool_size = LINKS)]
 async fn session_task(session: YipSession, id: usize) {
     defmt::info!("session {} start", id);
-    let (rx, mut tx, conn) = session.split();
+    let (rx, mut tx) = session.split();
 
     loop {
         let pressed = COUNTS.receive().await;
@@ -77,23 +77,8 @@ async fn session_task(session: YipSession, id: usize) {
         let mut pending_button = Some(pressed);
 
         loop {
-            let connection_changed = async {
-                if connected {
-                    conn.wait_disconnected().await;
-                } else {
-                    conn.wait_connected().await;
-                }
-            };
-
-            match select4(
-                COUNTS.receive(),
-                connection_changed,
-                rx.read(),
-                Timer::at(deadline),
-            )
-            .await
-            {
-                Either4::First(pressed) => {
+            match select3(COUNTS.receive(), rx.read(), Timer::at(deadline)).await {
+                Either3::First(pressed) => {
                     deadline = Instant::now() + Duration::from_secs(10);
                     if connected {
                         send_button(&mut tx, pressed);
@@ -101,21 +86,21 @@ async fn session_task(session: YipSession, id: usize) {
                         pending_button = Some(pressed);
                     }
                 }
-                Either4::Second(()) => {
-                    connected = !connected;
-                    if connected {
-                        defmt::info!("session connected");
-                        if let Some(pressed) = pending_button.take() {
-                            send_button(&mut tx, pressed);
-                        }
-                    } else {
-                        defmt::info!("session disconnected");
+                Either3::Second(YipEvent::Connected) => {
+                    connected = true;
+                    defmt::info!("session connected");
+                    if let Some(pressed) = pending_button.take() {
+                        send_button(&mut tx, pressed);
                     }
                 }
-                Either4::Third(_packet) => {
+                Either3::Second(YipEvent::Disconnected) => {
+                    connected = false;
+                    defmt::info!("session disconnected");
+                }
+                Either3::Second(YipEvent::Packet(_packet)) => {
                     // defmt::info!("data: {}", _packet.as_slice());
                 }
-                Either4::Fourth(()) => {
+                Either3::Third(()) => {
                     yip::peripheral::stop();
                     defmt::info!("peripheral stopped");
                     break;

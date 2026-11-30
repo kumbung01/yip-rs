@@ -77,7 +77,7 @@ mod central {
     impl YipCentral {
         pub fn test_peer(sn: bool) -> Box<Self> {
             CHANNELS.link_ep(0).clear();
-            CHANNELS.session_ep(0).conn.channel.clear();
+            while crate::take_event(&CHANNELS.session_ep(0)).is_some() {}
             let mut peer = Box::new(Self::new(DeviceContext::default(), 2));
             peer.slots[0].link.state = Connected(Normal);
             peer.slots[0].link.sn = sn;
@@ -124,7 +124,7 @@ mod peripheral {
     impl YipPeripheral {
         pub fn test_peer(sn: bool) -> Box<Self> {
             CHANNELS.link_ep(0).clear();
-            CHANNELS.session_ep(0).conn.channel.clear();
+            while crate::take_event(&CHANNELS.session_ep(0)).is_some() {}
             let mut peer = Box::new(Self::new(DeviceContext::default(), 0));
             peer.slot.link.state = Connected(Normal);
             peer.slot.link.sn = sn;
@@ -188,6 +188,18 @@ mod peripheral {
 use central::YipCentral;
 use pdu::PduByte1;
 use peripheral::YipPeripheral;
+
+/// The pending connection event, if any. Tests call this only when no packet
+/// is queued ahead of it, so a packet here is a test bug.
+fn take_event(ep: &packet::YipSessionEndpoints) -> Option<link::LinkState> {
+    use core::future::Future;
+    let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+    match core::pin::pin!(ep.rx.receive_any()).poll(&mut cx) {
+        core::task::Poll::Ready(linkedlist::Received::Event(event)) => Some(event),
+        core::task::Poll::Ready(linkedlist::Received::Item(_)) => panic!("expected an event"),
+        core::task::Poll::Pending => None,
+    }
+}
 
 // Production queues/pools are static, so each paired exchange owns them exclusively.
 static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -413,7 +425,7 @@ fn central_reset_sync_disconnects_peripheral_without_acking_pending_data() {
     assert!(!c.connected());
     let [ep] = YipPeripheral::session_endpoints();
     assert_eq!(
-        ep.conn.channel.try_receive().ok(),
+        take_event(&ep),
         Some(link::LinkState::Disconnected),
         "the peripheral app must see the disconnect"
     );
@@ -468,7 +480,7 @@ fn expired_anchor_rescan_resets_link_and_notifies_app() {
     let [ep] = YipPeripheral::session_endpoints();
     assert_eq!(ep.tx.queue.size(), 0, "queued TX must be cleared");
     assert_eq!(
-        ep.conn.channel.try_receive().ok(),
+        take_event(&ep),
         Some(link::LinkState::Disconnected),
         "the peripheral app must see the disconnect"
     );
@@ -484,18 +496,17 @@ fn resync_replaces_unconsumed_connection_event_with_disconnect() {
     exchange(&mut c, &mut p, true, true, true);
     // The app has not consumed the earlier Connected event yet.
     let [ep] = YipPeripheral::session_endpoints();
-    ep.conn
-        .channel
-        .try_send(link::LinkState::Connected(link::LinkSubstate::Normal))
-        .unwrap();
+    ep.rx
+        .queue
+        .post_event(link::LinkState::Connected(link::LinkSubstate::Normal));
     c.reset_link();
     assert!(exchange(&mut c, &mut p, true, true, false).is_none());
     assert!(p.scanning(), "a full channel must not block the reset");
     let [ep] = YipPeripheral::session_endpoints();
     assert_eq!(
-        ep.conn.channel.try_receive().ok(),
+        take_event(&ep),
         Some(link::LinkState::Disconnected),
         "the stale Connected event is replaced"
     );
-    assert!(ep.conn.channel.try_receive().is_err());
+    assert!(take_event(&ep).is_none());
 }

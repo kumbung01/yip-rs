@@ -11,7 +11,7 @@ use yip::DeviceContext;
 use yip::YipSession;
 
 use yip::ppi_channels;
-use yip::{YipReader, YipWriter};
+use yip::YipEvent;
 
 use embassy_executor::Spawner;
 
@@ -66,25 +66,18 @@ async fn main(spawner: Spawner) {
     yip::central::start();
 }
 
+use core::fmt::Write;
+
 #[embassy_executor::task(pool_size = LINKS)]
 async fn session_task(session: YipSession, id: usize) {
-    let (mut rx, mut tx, conn) = session.split();
+    let (rx, mut tx) = session.split();
+    let mut connected = false;
 
     loop {
-        conn.wait_connected().await;
-        let _ = select(
-            conn.wait_disconnected(),
-            process_message(&mut rx, &mut tx, id),
-        )
-        .await;
-    }
-}
-
-use core::fmt::Write;
-async fn process_message(rx: &mut YipReader, tx: &mut YipWriter, id: usize) {
-    loop {
-        let button = async {
-            if id == 0 {
+        // Button presses wait in COUNTS until the link is connected.
+        let buttons = connected && id == 0;
+        let button = async move {
+            if buttons {
                 COUNTS.receive().await
             } else {
                 core::future::pending().await
@@ -99,7 +92,13 @@ async fn process_message(rx: &mut YipReader, tx: &mut YipWriter, id: usize) {
 
                 let _ = tx.try_write(arr.as_slice());
             }
-            Either::Second(packet) => {
+            Either::Second(YipEvent::Connected) => {
+                connected = true;
+            }
+            Either::Second(YipEvent::Disconnected) => {
+                connected = false;
+            }
+            Either::Second(YipEvent::Packet(packet)) => {
                 let Some(bytes) = packet.as_slice().get(..4) else {
                     continue;
                 };

@@ -9,7 +9,7 @@ use embassy_nrf::{
     config::{Config, HfclkSource, LfclkSource},
 };
 use yip::peripheral::YipInterruptHandler;
-use yip::{DeviceContext, ppi_channels};
+use yip::{DeviceContext, YipEvent, ppi_channels};
 
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
@@ -48,11 +48,14 @@ async fn main(_spawner: Spawner) {
         0,
     );
     let session = yip::peripheral::init(device, 0);
-    let (reader, _writer, _connection) = session.split();
+    let (reader, _writer) = session.split();
     yip::peripheral::start();
     loop {
-        let packet = reader.read().await;
-        defmt::info!("nRF54 peripheral RX: {}", packet.as_slice());
+        match reader.read().await {
+            YipEvent::Packet(packet) => defmt::info!("nRF54 peripheral RX: {}", packet.as_slice()),
+            YipEvent::Connected => defmt::info!("nRF54 peripheral connected"),
+            YipEvent::Disconnected => defmt::info!("nRF54 peripheral disconnected"),
+        }
     }
 }
 

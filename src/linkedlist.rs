@@ -380,25 +380,85 @@ where
     }
 }
 
-struct ListState {
+/// Out-of-band events delivered ahead of queued items, under the list's lock.
+pub(crate) trait EventSlot {
+    type Event;
+    const EMPTY: Self;
+    /// Record an event. Must not fail: the ISR posts without waiting.
+    fn post(&mut self, event: Self::Event);
+    /// The next event to deliver before any queued item.
+    fn take(&mut self) -> Option<Self::Event>;
+}
+
+/// For lists that carry no events.
+pub(crate) struct NoEvents;
+
+impl EventSlot for NoEvents {
+    type Event = core::convert::Infallible;
+    const EMPTY: Self = NoEvents;
+    fn post(&mut self, event: Self::Event) {
+        match event {}
+    }
+    fn take(&mut self) -> Option<Self::Event> {
+        None
+    }
+}
+
+struct ListState<E> {
     list: IndexList,
+    event: E,
     waker: WakerRegistration,
 }
 
-pub(crate) struct PoolLinkedList<P: StaticPool, R: RawMutex> {
-    state: Mutex<R, RefCell<ListState>>,
+/// Item received from a list that may also carry events.
+pub(crate) enum Received<E, P: StaticPool> {
+    Event(E),
+    Item(ItemHandle<P>),
+}
+
+pub(crate) struct PoolLinkedList<P: StaticPool, R: RawMutex, E = NoEvents> {
+    state: Mutex<R, RefCell<ListState<E>>>,
     _pool: PhantomData<P>,
 }
 
-impl<P: StaticPool, R: RawMutex> PoolLinkedList<P, R> {
+impl<P: StaticPool, R: RawMutex, E: EventSlot> PoolLinkedList<P, R, E> {
     pub(crate) const fn new() -> Self {
         Self {
             state: Mutex::new(RefCell::new(ListState {
                 list: IndexList::new(),
+                event: E::EMPTY,
                 waker: WakerRegistration::new(),
             })),
             _pool: PhantomData,
         }
+    }
+
+    /// Record `event` and wake the receiver.
+    pub(crate) fn post_event(&self, event: E::Event) {
+        self.state.lock(|state| {
+            let mut state = state.borrow_mut();
+            state.event.post(event);
+            state.waker.wake();
+        });
+    }
+
+    /// Wait for the pending event, or else the next item.
+    pub(crate) async fn receive_any(&self) -> Received<E::Event, P> {
+        poll_fn(|cx| {
+            self.state.lock(|state| {
+                let mut state = state.borrow_mut();
+                if let Some(event) = state.event.take() {
+                    return Poll::Ready(Received::Event(event));
+                }
+                // SAFETY: 리스트 소속 노드는 이 잠금으로 보호된다.
+                if let Some(index) = unsafe { state.list.pop(P::storage().nodes()) } {
+                    return Poll::Ready(Received::Item(ItemHandle::from_index(index)));
+                }
+                state.waker.register(cx.waker());
+                Poll::Pending
+            })
+        })
+        .await
     }
 
     pub(crate) fn try_receive(&self) -> Option<ItemHandle<P>> {
@@ -410,25 +470,6 @@ impl<P: StaticPool, R: RawMutex> PoolLinkedList<P, R> {
         })?;
 
         Some(ItemHandle::from_index(index))
-    }
-
-    pub(crate) async fn receive(&self) -> ItemHandle<P> {
-        let index = poll_fn(|cx| {
-            self.state.lock(|state| {
-                let mut state = state.borrow_mut();
-
-                // SAFETY: 리스트 소속 노드는 이 잠금으로 보호된다.
-                if let Some(index) = unsafe { state.list.pop(P::storage().nodes()) } {
-                    Poll::Ready(index)
-                } else {
-                    state.waker.register(cx.waker());
-                    Poll::Pending
-                }
-            })
-        })
-        .await;
-
-        ItemHandle::from_index(index)
     }
 
     pub(crate) fn send(&self, item: ItemHandle<P>) {
@@ -474,7 +515,7 @@ impl<P: StaticPool, R: RawMutex> PoolLinkedList<P, R> {
     }
 }
 
-impl<P: StaticPool, R: RawMutex> PoolLinkedList<P, R>
+impl<P: StaticPool, R: RawMutex, E: EventSlot> PoolLinkedList<P, R, E>
 where
     P::Storage: WaitPoolAccess,
 {
@@ -488,9 +529,13 @@ pub(crate) struct Sender<'q, Q> {
     pub(crate) queue: &'q Q,
 }
 
-impl<'q, P: StaticPool, R: RawMutex> Sender<'q, PoolLinkedList<P, R>> {
+impl<'q, P: StaticPool, R: RawMutex, E: EventSlot> Sender<'q, PoolLinkedList<P, R, E>> {
     pub(crate) fn send(&self, item: ItemHandle<P>) {
         self.queue.send(item);
+    }
+
+    pub(crate) fn post_event(&self, event: E::Event) {
+        self.queue.post_event(event);
     }
 
     pub(crate) fn try_acquire(&self) -> Option<ItemHandle<P>> {
@@ -498,7 +543,7 @@ impl<'q, P: StaticPool, R: RawMutex> Sender<'q, PoolLinkedList<P, R>> {
     }
 }
 
-impl<'q, P, R> Sender<'q, PoolLinkedList<P, R>>
+impl<'q, P, R, E: EventSlot> Sender<'q, PoolLinkedList<P, R, E>>
 where
     P: StaticPool,
     P::Storage: WaitPoolAccess,
@@ -513,13 +558,13 @@ pub(crate) struct Receiver<'q, Q> {
     pub(crate) queue: &'q Q,
 }
 
-impl<'q, P: StaticPool, R: RawMutex> Receiver<'q, PoolLinkedList<P, R>> {
+impl<'q, P: StaticPool, R: RawMutex, E: EventSlot> Receiver<'q, PoolLinkedList<P, R, E>> {
     pub(crate) fn try_receive(&self) -> Option<ItemHandle<P>> {
         self.queue.try_receive()
     }
 
-    pub(crate) async fn receive(&self) -> ItemHandle<P> {
-        self.queue.receive().await
+    pub(crate) async fn receive_any(&self) -> Received<E::Event, P> {
+        self.queue.receive_any().await
     }
 }
 

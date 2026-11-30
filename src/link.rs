@@ -1,3 +1,4 @@
+use crate::linkedlist::EventSlot;
 use crate::packet::*;
 
 #[repr(u8)]
@@ -13,6 +14,46 @@ pub enum LinkState {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum LinkSubstate {
     Normal,
+}
+
+/// Connection events for one link, delivered before its received packets.
+///
+/// States alternate, so at most two events matter: a disconnect the app has
+/// not read, then the current state. Older pairs are dropped; their packets
+/// were already discarded when the link went down.
+pub(crate) struct ConnEvents {
+    pending: Option<LinkState>,
+    // Set only when Connected replaces an unread Disconnected, so it is never
+    // set while `pending` is empty.
+    missed_disconnect: bool,
+}
+
+impl EventSlot for ConnEvents {
+    type Event = LinkState;
+    const EMPTY: Self = Self {
+        pending: None,
+        missed_disconnect: false,
+    };
+
+    fn post(&mut self, state: LinkState) {
+        self.missed_disconnect = match state {
+            // Remember an unread disconnect that this connect replaces.
+            LinkState::Connected(_) => self.pending == Some(LinkState::Disconnected),
+            // A pending Disconnected already reports it; never report it twice.
+            LinkState::Disconnected => false,
+        };
+        self.pending = Some(state);
+    }
+
+    fn take(&mut self) -> Option<LinkState> {
+        // Fast path: no event means no missed disconnect either.
+        let pending = self.pending?;
+        if core::mem::take(&mut self.missed_disconnect) {
+            return Some(LinkState::Disconnected);
+        }
+        self.pending = None;
+        Some(pending)
+    }
 }
 
 pub struct Link {
@@ -42,28 +83,13 @@ impl Link {
         }
     }
 
-    pub(crate) fn try_set_state(&mut self, state: LinkState, conn: &ConnSignaler) -> bool {
-        if self.state == state {
-            return true;
-        }
-        // The ISR retries after the previous transition has been consumed.
-        if conn.try_send(state).is_err() {
-            #[cfg(any(feature = "defmt", feature = "log"))]
-            error!("Link state queue full: {:?} -> {:?}", self.state, state);
-            return false;
-        }
-        self.state = state;
-        true
-    }
-
-    /// Tear-down notification: unlike `try_set_state`, never fails. An
-    /// unconsumed earlier transition is replaced, so the app always sees the
-    /// final state of a link that is being reset.
-    pub(crate) fn force_set_state(&mut self, state: LinkState, conn: &ConnSignaler) {
+    /// Publish a state change to the app, in order with received packets.
+    /// Never fails; see `ConnEvents` for how unread changes are combined.
+    pub(crate) fn set_state(&mut self, state: LinkState, rx: &RxSender) {
         if self.state == state {
             return;
         }
-        conn.replace(state);
+        rx.post_event(state);
         self.state = state;
     }
 

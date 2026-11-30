@@ -5,7 +5,7 @@ use embassy_executor::Spawner;
 use embassy_futures::select::select;
 use embassy_nrf::bind_interrupts;
 use yip::peripheral::YipInterruptHandler;
-use yip::{DeviceContext, YipSession, ppi_channels};
+use yip::{DeviceContext, YipEvent, YipSession, ppi_channels};
 
 const PIPE: u8 = cfg!(feature = "pipe1") as u8;
 
@@ -38,10 +38,10 @@ async fn main(spawner: Spawner) {
 
 #[embassy_executor::task]
 async fn traffic(session: YipSession) {
-    let (_rx, mut tx, conn) = session.split();
+    let (rx, mut tx) = session.split();
     let mut seq = 0u32;
     loop {
-        conn.wait_connected().await;
+        while !matches!(rx.read().await, YipEvent::Connected) {}
         let fill = async {
             loop {
                 let mut payload = [0; 8];
@@ -55,7 +55,9 @@ async fn traffic(session: YipSession) {
                 seq = seq.wrapping_add(1);
             }
         };
-        select(conn.wait_disconnected(), fill).await;
+        // Received packets are not used; keep reading until the link drops.
+        let disconnected = async { while !matches!(rx.read().await, YipEvent::Disconnected) {} };
+        select(disconnected, fill).await;
     }
 }
 

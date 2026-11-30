@@ -112,7 +112,7 @@ tm.check_next_slot = self.slot.pkind != PacketKind::Empty || rx_md;
 
 중앙은 링크를 리셋할 때마다 링크별 `epoch`를 1 증가시키고 지우지 않습니다. 초기값은 `DeviceContext::new`의 `seed`에서 가져오므로, 중앙 재부팅 뒤의 Sync까지 구분하려면 `seed`에 난수를 넘겨야 합니다. 주변은 스캔에서 받은 Sync의 `epoch`를 저장할 뿐 비교하지 않으므로 주변 재부팅에는 별도 처리가 없습니다.
 
-`Disconnected`를 알리지 못하면(연결 상태 채널이 가득 참) 응답 없이 다음 슬롯을 다시 수신하고, 앱이 상태를 소비한 뒤 처리합니다.
+`Disconnected` 통지는 실패하지 않으므로 리셋 Sync를 받으면 항상 즉시 재스캔합니다.
 
 ## 양방향의 빈 패킷을 모두 확인하도록 바꾸려면
 

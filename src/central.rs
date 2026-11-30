@@ -413,7 +413,8 @@ impl YipCentral {
                     link.tx_attempts += 1;
                 }
 
-                if alive.is_timeout(ctx.refslot) && link.try_set_state(Disconnected, &ep.conn) {
+                if alive.is_timeout(ctx.refslot) {
+                    link.set_state(Disconnected, &ep.rx);
                     link_diagnostic!(
                         "LINK C TIMEOUT id={} slot={} last_crc_slot={} age_us={} kind={:?} sn={} nesn={} rxready={}",
                         self.turn,
@@ -448,10 +449,7 @@ impl YipCentral {
             );
         }
         alive.update_alive(ctx.refslot);
-        if !link.try_set_state(Connected(Normal), &ep.conn) {
-            self.prepare_tx();
-            return;
-        }
+        link.set_state(Connected(Normal), &ep.rx);
 
         let rssi_sample = radio.get_rssi_sample();
         if buf.len() >= RADIO_RSSI_PADDING_BYTES {

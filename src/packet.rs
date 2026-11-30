@@ -1,40 +1,9 @@
 use core::ops::{Deref, DerefMut};
-use embassy_sync::{
-    blocking_mutex::raw::CriticalSectionRawMutex,
-    channel::{Channel, TrySendError},
-};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 
 use crate::config::*;
-use crate::link::LinkState;
+use crate::link::ConnEvents;
 use crate::linkedlist::*;
-
-pub(crate) type ConnChannel = Channel<CriticalSectionRawMutex, LinkState, 1>;
-pub(crate) struct ConnSignaler {
-    pub(crate) channel: &'static ConnChannel,
-}
-
-pub(crate) struct ConnWaiter {
-    pub(crate) channel: &'static ConnChannel,
-}
-
-impl ConnSignaler {
-    pub(crate) fn try_send(&self, state: LinkState) -> Result<(), TrySendError<LinkState>> {
-        self.channel.try_send(state)
-    }
-
-    /// Drop any unconsumed transition and publish `state` in its place.
-    pub(crate) fn replace(&self, state: LinkState) {
-        self.channel.clear();
-        // Cannot fail: the channel was just emptied inside the ISR's critical section.
-        let _ = self.channel.try_send(state);
-    }
-}
-
-impl ConnWaiter {
-    pub(crate) async fn wait(&self) -> LinkState {
-        self.channel.receive().await
-    }
-}
 
 static_pool!(
     pub TxPacketPool: TxPacketStorage,
@@ -66,7 +35,10 @@ impl DerefMut for PacketHandle {
 }
 
 pub(crate) type TxList = PoolLinkedList<TxPacketPool, CriticalSectionRawMutex>;
-pub(crate) type RxList = PoolLinkedList<RxPacketPool, CriticalSectionRawMutex>;
+// Connection state changes travel in-band with received packets: a link's RX
+// queue is always empty when its state changes, so the event slot is ordered
+// before any later data.
+pub(crate) type RxList = PoolLinkedList<RxPacketPool, CriticalSectionRawMutex, ConnEvents>;
 
 pub(crate) type TxSender = Sender<'static, TxList>;
 pub(crate) type TxReceiver = Receiver<'static, TxList>;
@@ -74,13 +46,11 @@ pub(crate) type RxSender = Sender<'static, RxList>;
 pub(crate) type RxReceiver = Receiver<'static, RxList>;
 
 pub struct YipSessionEndpoints {
-    pub(crate) conn: ConnWaiter,
     pub(crate) rx: RxReceiver,
     pub(crate) tx: TxSender,
 }
 
 pub struct YipLinkEndpoints {
-    pub(crate) conn: ConnSignaler,
     pub(crate) rx: RxSender,
     pub(crate) tx: TxReceiver,
 }
@@ -93,7 +63,6 @@ impl YipLinkEndpoints {
 }
 
 pub struct PacketChannels<const W: usize> {
-    conn: [ConnChannel; W],
     rx: [RxList; W],
     tx: [TxList; W],
 }
@@ -101,7 +70,6 @@ pub struct PacketChannels<const W: usize> {
 impl<const W: usize> PacketChannels<W> {
     pub const fn new() -> Self {
         Self {
-            conn: [const { ConnChannel::new() }; W],
             rx: [const { RxList::new() }; W],
             tx: [const { TxList::new() }; W],
         }
@@ -109,9 +77,6 @@ impl<const W: usize> PacketChannels<W> {
 
     pub fn session_ep(&'static self, i: usize) -> YipSessionEndpoints {
         YipSessionEndpoints {
-            conn: ConnWaiter {
-                channel: &self.conn[i],
-            },
             rx: self.rx[i].receiver(),
             tx: self.tx[i].sender(),
         }
@@ -119,9 +84,6 @@ impl<const W: usize> PacketChannels<W> {
 
     pub fn link_ep(&'static self, n: usize) -> YipLinkEndpoints {
         YipLinkEndpoints {
-            conn: ConnSignaler {
-                channel: &self.conn[n],
-            },
             rx: self.rx[n].sender(),
             tx: self.tx[n].receiver(),
         }
