@@ -20,7 +20,7 @@ already-ready fallback. It does not busy-wait for TX ramp-up.
 `PERIPHERAL_ID` is 1 for the second peripheral on the two-link central.
 Change `SEND_INTERVAL` to adjust the periodic send interval.
 
-The `nrf54lm20` feature enables `reduce-rram-latency`. RRAM stays in Standby
+RRAM stays in Standby
 from connected RX scheduling until RX completion, then returns to PowerOff.
 Stopping the peripheral also restores PowerOff.
 

@@ -46,13 +46,13 @@ workarounds are documented for LM20A and engineering B.
 The nRF54 peripheral enables ICACHE at the beginning of `start()` and disables
 it after cleanup in `stop()`, with synchronization barriers, through the
 `PowerDriver` hooks in `power.rs`. Firmware `main()` does not configure it
-separately. This is independent of defmt and the
-reduce-rram-latency feature. Resync leaves the cache enabled while the role runs.
+separately. This is independent of defmt and the RRAM power policy below.
+Resync leaves the cache enabled while the role runs.
 The cache is a CPU-wide resource; this lifecycle applies globally.
 
-## RRAM latency feature
+## RRAM latency
 
-Selecting `nrf54lm20` enables `reduce-rram-latency` to reduce the
+The nRF54 backend always reduces the
 peripheral's connected RX interrupt wake-up latency. Before
 arming RX, it sets `RRAMC.POWER.LOWPOWERCONFIG.MODE` to Standby and triggers
 RRAM wake-up. RX completion (including failures) and peripheral stop set the
