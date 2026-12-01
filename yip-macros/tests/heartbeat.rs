@@ -618,6 +618,7 @@ fn default_config_derives_the_previous_build_constants() {
     assert_eq!(clock.ack_chain_delay_ticks, 12);
     assert_eq!(clock.sync_timeout_ticks, 250_000);
     assert_eq!(clock.relative_clock_ppm, 70);
+    assert_eq!(clock.slot_lfclk_cycles, 19, "500 us is 16.4 LFCLK cycles");
     assert!(!clock.keep_hfclk);
     let central = CentralParams::derive(&Config::new());
     assert_eq!((central.timeout_slots, central.heartbeat_slots), (2_000, 1_000));
@@ -638,4 +639,15 @@ fn setters_replace_the_350us_feature() {
     assert_eq!(radio.addr_base_len, 3);
     assert_eq!(radio.base, [0xE7E7_E7E7, 0xC2C2_C2C2]);
     assert_eq!(radio.prefix, [0xC4C3_C2E7, 0xC8C7_C6C5]);
+}
+
+#[test]
+fn slot_size_is_limited_by_bitrate() {
+    use params::{ClockParams, Config, RadioBitrate};
+    let at = |us| Config::new().set_bitrate(RadioBitrate::Mbit2).set_slot_us(us);
+    assert_eq!(ClockParams::derive(&at(350)).slot_us, 350);
+    assert!(std::panic::catch_unwind(|| ClockParams::derive(&at(349))).is_err());
+    // Setter order does not matter: the check runs when values are derived.
+    let reordered = Config::new().set_slot_us(349).set_bitrate(RadioBitrate::Mbit2);
+    assert!(std::panic::catch_unwind(|| ClockParams::derive(&reordered)).is_err());
 }

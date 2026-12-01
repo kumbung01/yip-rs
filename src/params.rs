@@ -1,8 +1,8 @@
 //! Runtime link configuration and the values derived from it.
 //!
 //! `Config` is only an input: `init` derives the parameter sets below and the
-//! roles and drivers keep those, never the `Config` itself. Derivation is
-//! `const`, so a `const` config is checked and reduced at compile time.
+//! roles and drivers keep those, never the `Config` itself. The setters are
+//! `const`; derivation and its checks run in `init`.
 //!
 //! Buffer sizes, PDU layout and timer tick rate stay build constants in
 //! `config.rs`.
@@ -29,6 +29,19 @@ impl RadioBitrate {
             Self::Mbit2 => 2,
             #[cfg(feature = "_nrf54")]
             Self::Mbit4 => 4,
+        }
+    }
+
+    /// Shortest slot that completes a full exchange without skipping slots.
+    /// 4 Mbit: measured, no skipped slot at 250 us with the central at 64 or
+    /// 128 MHz. 2 Mbit: the slot size already in use, above the computed
+    /// exchange time of about 320 us. 1 Mbit has no limit set.
+    const fn min_slot_us(self) -> u32 {
+        match self {
+            Self::Mbit1 => 1,
+            Self::Mbit2 => 350,
+            #[cfg(feature = "_nrf54")]
+            Self::Mbit4 => 250,
         }
     }
 
@@ -96,6 +109,9 @@ impl Config {
     }
 
     /// Central slot duration in microseconds. The peripheral learns it from Sync.
+    ///
+    /// `init` panics below the minimum for the bitrate: 350 us at 2 Mbit,
+    /// 250 us at 4 Mbit.
     pub const fn set_slot_us(mut self, slot_us: u32) -> Self {
         assert!(slot_us > 0, "slot_us must be greater than 0");
         self.slot_us = slot_us;
@@ -222,6 +238,8 @@ pub(crate) struct ClockParams {
     pub relative_clock_ppm: u32,
     /// Full-packet airtime: only nRF54 timing-diagnostics keeps a full-packet deadline.
     pub packet_airtime_ticks: u32,
+    /// One slot in 32.768 kHz cycles, rounded up, plus two cycles of guard.
+    pub slot_lfclk_cycles: u16,
     pub keep_hfclk: bool,
 }
 
@@ -230,6 +248,11 @@ impl ClockParams {
     pub(crate) const DEFAULT: Self = Self::derive(&Config::new());
 
     pub(crate) const fn derive(config: &Config) -> Self {
+        // Checked here rather than in the setters, which may run in any order.
+        assert!(
+            config.slot_us >= config.bitrate.min_slot_us(),
+            "slot_us is below the minimum for the bitrate (350 us at 2 Mbit, 250 us at 4 Mbit)"
+        );
         let bits_per_us = config.bitrate.bits_per_us();
         assert!((8 * TIMER_TICKS_PER_US) % bits_per_us == 0);
         let ticks_per_byte = 8 * TIMER_TICKS_PER_US / bits_per_us;
@@ -251,6 +274,14 @@ impl ClockParams {
             packet_airtime_ticks: (core::mem::size_of::<PacketBuffer>() as u32
                 + RADIO_CRC_LEN_BYTES)
                 * ticks_per_byte,
+            slot_lfclk_cycles: {
+                let cycles = (config.slot_us as u64 * 32_768).div_ceil(1_000_000) + 2;
+                if cycles > u16::MAX as u64 {
+                    u16::MAX
+                } else {
+                    cycles as u16
+                }
+            },
             keep_hfclk: config.keep_hfclk,
         }
     }

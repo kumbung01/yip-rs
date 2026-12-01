@@ -194,6 +194,29 @@ and the local Embassy `time_driver.rs` for the CCL-then-CCH compare sequence.
 [err39]: https://docs.nordicsemi.com/r/bundle/errata_nrf54lm20b_rev1/page/err/nrf54lm20b/rev1/latest/anomaly_20b_39.html
 [err63]: https://docs.nordicsemi.com/r/bundle/errata_nrf54lm20b_rev1/page/err/nrf54lm20b/rev1/latest/anomaly_20b_63.html
 
+## Central interrupt latency
+
+The central sleeps between the two interrupts of every slot, and two wake-up
+costs used to add 17 us to each slot-end handler (measured on an nRF54LM20 DK at
+128 MHz: 35.5 us from timeout event to handler exit, against 17.4 us with a
+CPU that never sleeps). `start()` removes both and `stop()` restores them:
+
+- RRAM is put in `Standby`. From the reset-default mode it takes about 16 us
+  to power up before the first handler instruction can be fetched.
+- `GRTC.TIMEOUT` is raised to one slot (in LFCLK cycles, plus guard). The
+  Embassy time driver lets SYSCOUNTER sleep five LFCLK cycles after the CPU
+  does, and reading the time in the handler then waits about 10 us for it.
+  `TIMEOUT` is global to GRTC; it is only ever raised, never lowered.
+
+Together they give 18.0 us with the CPU still sleeping. Both raise idle
+current; that has not been measured. Constant latency made no difference, and a
+hardware `RRAMC.WAKEUP` ahead of the timeout gave nothing beyond `Standby`.
+
+At 4 Mbit with two links this moved the shortest slot without skipped slots
+from 250 us to 210 us (one skip in 140,000 slots at 210 and 220 us, 4.6% at
+200 us, no connection at 180 us). `Config` still rejects slots below 250 us
+at 4 Mbit.
+
 ## nRF54L15
 
 The `nrf54l15` feature uses this backend unchanged except for two `cfg` branches:

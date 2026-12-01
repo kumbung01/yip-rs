@@ -5,6 +5,17 @@ use embassy_nrf::pac;
 pub(crate) struct Nrf54Power;
 
 impl PowerDriver for Nrf54Power {
+    fn start_central(&mut self) {
+        // The central sleeps between its two interrupts of every slot. From
+        // the reset-default mode RRAM takes about 16 us to power up before the
+        // handler can run; from standby the handler starts within 1 us.
+        set_rram_mode(pac::rramc::vals::Mode::Standby);
+    }
+
+    fn stop_central(&mut self) {
+        set_rram_mode(RRAM_IDLE_MODE);
+    }
+
     fn start_peripheral(&mut self) {
         // The instruction cache is CPU-wide; it stays on while the role runs,
         // including across resyncs.
@@ -34,7 +45,8 @@ impl PowerDriver for Nrf54Power {
     }
 }
 
-/// Reset-default RRAM low-power mode, restored outside connected RX. The two
+/// Reset-default RRAM low-power mode, restored outside connected RX and when
+/// the central stops. The two
 /// chips encode it differently: nRF54L15 also has deeper Nap and PowerOff modes.
 #[cfg(feature = "nrf54lm20")]
 const RRAM_IDLE_MODE: pac::rramc::vals::Mode = pac::rramc::vals::Mode::PowerOff;

@@ -190,6 +190,8 @@ impl PpiDriver for Ppi {
 
 pub(crate) struct Power;
 impl PowerDriver for Power {
+    fn start_central(&mut self) {}
+    fn stop_central(&mut self) {}
     fn start_peripheral(&mut self) {}
     fn stop_peripheral(&mut self) {}
     fn prepare_rx(&mut self) {}

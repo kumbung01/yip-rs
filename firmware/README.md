@@ -37,7 +37,8 @@ the same `yip::Config` to `init` on both central and peripheral:
 const CONFIG: yip::Config = yip::Config::new().set_slot_us(350).set_addr_base_len(3);
 ```
 
-`yip::Config::default()` is the 500 us configuration. An nRF52 peripheral that
+`yip::Config::default()` is the 500 us configuration. Slots shorter than
+350 us at 2 Mbit or 250 us at 4 Mbit are rejected. An nRF52 peripheral that
 needs HFCLK between radio slots (USB) adds `.set_keep_hfclk(true)`.
 
 Run `probe-rs list` to find each probe's `VID:PID:SERIAL` identifier.

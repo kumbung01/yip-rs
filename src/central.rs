@@ -1,4 +1,4 @@
-use crate::hardware::api::{ClockDriver, EguDriver, PpiDriver, RadioDriver};
+use crate::hardware::api::{ClockDriver, EguDriver, PowerDriver, PpiDriver, RadioDriver};
 use core::cell::RefCell;
 use embassy_nrf::interrupt::{self, InterruptExt};
 use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex};
@@ -133,6 +133,7 @@ impl RoleHeader for YipCentral {
 
 impl YipCentral {
     pub(crate) fn start(&mut self) {
+        self.device.power.start_central();
         self.setup();
         self.device.clock.start_central();
         self.prepare_tx();
@@ -161,6 +162,7 @@ impl YipCentral {
         }
 
         self.state = CentralState::Idle;
+        self.device.power.stop_central();
         #[cfg(all(feature = "ack-diagnostics", feature = "nrf52840"))]
         {
             self.ack_quiet = None;

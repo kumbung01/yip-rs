@@ -4,6 +4,10 @@
 /// instruction cache, non-volatile memory power mode and constant latency.
 /// Backends with nothing to do implement these as no-ops.
 pub(crate) trait PowerDriver {
+    /// The central role is starting.
+    fn start_central(&mut self);
+    /// The central role has stopped and the radio is disabled.
+    fn stop_central(&mut self);
     /// The peripheral role is starting.
     fn start_peripheral(&mut self);
     /// The peripheral role has stopped and the radio is disabled.

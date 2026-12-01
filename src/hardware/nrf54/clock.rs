@@ -101,6 +101,8 @@ pub(crate) struct Nrf54Clock {
     hfclk_startup_us: u32,
     pub(crate) ratio: GrtcRatio,
     params: ClockParams,
+    /// GRTC.TIMEOUT as the time driver left it, while the central has it raised.
+    grtc_timeout: Option<u16>,
 }
 
 #[cfg(target_arch = "arm")]
@@ -132,6 +134,7 @@ impl Nrf54Clock {
             hfclk_startup_us: 0,
             ratio: GrtcRatio::nominal(),
             params: ClockParams::DEFAULT,
+            grtc_timeout: None,
         }
     }
 }
@@ -163,9 +166,24 @@ impl ClockDriver for Nrf54Clock {
         // its slot timer; otherwise a start long after boot or a previous stop
         // truncates `now - ts` to u32 and schedules compares in the past.
         self.ts = Timestamp::from_num(Instant::now().as_micros());
+
+        // The time driver lets SYSCOUNTER sleep a few LFCLK cycles after the
+        // CPU does, and reading the time then waits about 10 us for it to wake.
+        // Every slot handler reads the time, so keep SYSCOUNTER awake for a
+        // whole slot. TIMEOUT is global to GRTC: raise it only, and restore it
+        // on stop.
+        let timeout = embassy_nrf::pac::GRTC.timeout();
+        let current = timeout.read().value();
+        if self.params.slot_lfclk_cycles > current {
+            self.grtc_timeout.get_or_insert(current);
+            timeout.write(|w| w.set_value(self.params.slot_lfclk_cycles));
+        }
     }
 
     fn stop_central(&mut self) {
+        if let Some(timeout) = self.grtc_timeout.take() {
+            embassy_nrf::pac::GRTC.timeout().write(|w| w.set_value(timeout));
+        }
         self.grtc.disable();
         self.timer.stop();
         self.timer.clear();
