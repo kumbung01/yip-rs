@@ -11,7 +11,7 @@ use embassy_nrf::{
 use super::rtc_ratio::RtcRatio;
 use crate::config::*;
 #[cfg(target_arch = "arm")]
-use crate::pdu::*;
+use crate::params::ClockParams;
 use fixed::types::U32F32;
 
 /// RTC Q32.32. Only 24 integer bits are used by the hardware counter.
@@ -27,6 +27,7 @@ pub(crate) struct Nrf52Clock {
     hfclk_requested: bool,
     hfclk_startup_rtc_ticks: u32,
     pub(crate) ratio: RtcRatio,
+    params: ClockParams,
 }
 
 #[cfg(target_arch = "arm")]
@@ -51,6 +52,7 @@ impl Nrf52Clock {
             hfclk_requested: embassy_nrf::pac::CLOCK.hfclkrun().read().status(),
             hfclk_startup_rtc_ticks: 0,
             ratio: RtcRatio::nominal(),
+            params: ClockParams::DEFAULT,
         }
     }
 }
@@ -61,6 +63,10 @@ pub(crate) type Timing = crate::hardware::api::clock::Timing<Timestamp>;
 #[cfg(target_arch = "arm")]
 impl ClockDriver for Nrf52Clock {
     type Timing = Timing;
+
+    fn configure(&mut self, params: ClockParams) {
+        self.params = params;
+    }
 
     fn start_central(&mut self) {
         self.timer.start();
@@ -77,8 +83,9 @@ impl ClockDriver for Nrf52Clock {
         let ts = self.central_timer;
         let radio_margin_us = TIMESLOT_MARGIN_US;
         let elapsed_us = now_us.wrapping_sub(ts);
-        let slot_diff = (elapsed_us + radio_margin_us).div_ceil(YIP_SLOTSIZE_US as u32);
-        let tx_start = ts.wrapping_add((slot_diff).wrapping_mul(YIP_SLOTSIZE_US as u32));
+        let slot_us = self.params.slot_us;
+        let slot_diff = (elapsed_us + radio_margin_us).div_ceil(slot_us);
+        let tx_start = ts.wrapping_add((slot_diff).wrapping_mul(slot_us));
 
         self.central_timer = tx_start;
         // Diagnostic event flags must belong to this reservation, not the previous TX.
@@ -90,28 +97,20 @@ impl ClockDriver for Nrf52Clock {
     }
 
     fn set_timeout_central(&mut self, bytes: usize) -> u32 {
-        const HEADER_BITS: u32 = PduByte0::LENGTH_BIT_COUNT as u32 + PduByte1::S1_BITS as u32;
-
-        const HEADER_TICKS: u32 = {
-            debug_assert!(RADIO_BITS_PER_US > 0);
-
-            (HEADER_BITS * TIMER_TICKS_PER_US).div_ceil(RADIO_BITS_PER_US)
-        };
-
-        let tx_ticks = ADDR_DELAY_TICKS
-            + HEADER_TICKS
-            + (bytes as u32 + RADIO_CRC_LEN_BYTES) * TIMER_TICKS_PER_BYTE;
+        let p = self.params;
+        let tx_ticks = p.addr_delay_ticks
+            + p.header_ticks
+            + (bytes as u32 + RADIO_CRC_LEN_BYTES) * p.ticks_per_byte;
         // Address deadline for the reply: once RX matches an ADDRESS, the
         // deadline is disarmed (see `configure_central`), so the reply's
         // airtime is not part of it. Replies start on hardware TXREADY.
-        let rx_ticks = ADDR_DELAY_TICKS;
+        let rx_ticks = p.addr_delay_ticks;
 
         let timeout_ticks =
-            tx_ticks + rx_ticks + ACK_CHAIN_DELAY_TICKS + TIMEOUT_MARGIN_TIMER_TICKS;
+            tx_ticks + rx_ticks + p.ack_chain_delay_ticks + TIMEOUT_MARGIN_TIMER_TICKS;
 
         debug_assert!(
-            timeout_ticks
-                < us_to_timer_ticks64(YIP_SLOTSIZE_US as u32) as u32 - TIMEOUT_MARGIN_TIMER_TICKS,
+            timeout_ticks < us_to_timer_ticks32(p.slot_us) - TIMEOUT_MARGIN_TIMER_TICKS,
             "invalid timeout ticks"
         );
 
@@ -122,17 +121,17 @@ impl ClockDriver for Nrf52Clock {
         timeout_ticks
     }
 
-    #[cfg(feature = "nrf52-keep-hfclk")]
     fn calibrate_hfclk(&mut self) {
-        self.start_hfclk();
-        while embassy_nrf::pac::CLOCK.hfclkstat().read().src()
-            != embassy_nrf::pac::clock::vals::HfclkstatSrc::Xtal
-        {}
-        self.hfclk_startup_rtc_ticks = 0;
-    }
+        if self.params.keep_hfclk {
+            // HFCLK never stops, so there is no cold start to measure.
+            self.start_hfclk();
+            while embassy_nrf::pac::CLOCK.hfclkstat().read().src()
+                != embassy_nrf::pac::clock::vals::HfclkstatSrc::Xtal
+            {}
+            self.hfclk_startup_rtc_ticks = 0;
+            return;
+        }
 
-    #[cfg(not(feature = "nrf52-keep-hfclk"))]
-    fn calibrate_hfclk(&mut self) {
         const TIMEOUT_TICKS: u32 = us_to_rtc_ticks(10_000) as u32;
         const SETTLE_TICKS: u32 = us_to_rtc_ticks(5_000) as u32 + 1;
 
@@ -186,8 +185,7 @@ impl ClockDriver for Nrf52Clock {
     }
 
     fn stop_hfclk(&mut self) {
-        #[cfg(not(feature = "nrf52-keep-hfclk"))]
-        {
+        if !self.params.keep_hfclk {
             embassy_nrf::pac::CLOCK.tasks_hfclkstop().write_value(1);
             self.hfclk_requested = false;
         }
@@ -233,8 +231,7 @@ impl ClockDriver for Nrf52Clock {
 
         self.timer.cc(0).write(1);
 
-        let timeout = 1 + us_to_timer_ticks32(PERIPHERAL_SYNC_TIMEOUT_US);
-        self.timer.cc(1).write(timeout);
+        self.timer.cc(1).write(1 + self.params.sync_timeout_ticks);
     }
 
     fn set_next_hb_wake(&mut self, tm: &Timing) {
@@ -280,7 +277,11 @@ impl ClockDriver for Nrf52Clock {
             return Err(());
         }
 
-        let rx_margin_us = rx_margin_us(self.ratio.rtc_to_timer(elapsed_rtc), tm.loop_us);
+        let rx_margin_us = rx_margin_us(
+            self.ratio.rtc_to_timer(elapsed_rtc),
+            tm.loop_us,
+            self.params.relative_clock_ppm,
+        );
         let rtc_margin = RADIO_MARGIN_RTC_TICKS + startup_ticks;
         debug_assert!(rtc_margin <= 65_536);
         let min_rtc = elapsed_rtc + rtc_margin;
@@ -320,7 +321,7 @@ impl ClockDriver for Nrf52Clock {
         // A matched ADDRESS stops TIMER (see `configure_rx`), and the radio
         // then always finishes the packet with CRCOK or CRCERROR, so the
         // window does not need to cover the packet's airtime.
-        let timeout = ADDR_DELAY_TICKS
+        let timeout = self.params.addr_delay_ticks
             + TIMEOUT_MARGIN_TIMER_TICKS
             + us_to_timer_ticks64(2 * rx_margin_us) as u32;
         self.timer.cc(1).write(timer_cc + timeout);
@@ -329,7 +330,12 @@ impl ClockDriver for Nrf52Clock {
     }
 
     fn update_sync(&mut self, tm: &mut Timing) -> UpdateResult {
-        let Some(sync) = self.timer.cc(2).read().checked_sub(ADDR_DELAY_TICKS) else {
+        let Some(sync) = self
+            .timer
+            .cc(2)
+            .read()
+            .checked_sub(self.params.addr_delay_ticks)
+        else {
             return UpdateResult::Failed;
         };
 
@@ -354,7 +360,7 @@ pub(crate) fn captured_timestamp(start: Timestamp, timer_ticks: u32, ratio: RtcR
     Timestamp::from_bits(time.to_bits() & TIMESTAMP_MASK)
 }
 
-pub(crate) fn rx_margin_us(elapsed_us: u32, loop_us: u32) -> u32 {
+pub(crate) fn rx_margin_us(elapsed_us: u32, loop_us: u32, relative_clock_ppm: u32) -> u32 {
     let horizon = elapsed_us + 4 * loop_us + 2_000;
-    BASE_RX_MARGIN_US + (horizon * RELATIVE_CLOCK_PPM).div_ceil(1_000_000)
+    BASE_RX_MARGIN_US + (horizon * relative_clock_ppm).div_ceil(1_000_000)
 }

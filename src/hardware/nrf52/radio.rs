@@ -1,6 +1,7 @@
 use crate::hardware::api::RadioDriver;
 
 use crate::config::*;
+use crate::params::{RadioBitrate, RadioParams};
 
 use crate::pdu::{PduByte0, PduByte1};
 
@@ -32,8 +33,8 @@ impl Nrf52Radio {
         pac::RADIO.modecnf0().write(|w| w.set_ru(RADIO_RAMPUP_MODE));
     }
 
-    fn set_radio_frequency(&mut self) {
-        pac::RADIO.mode().write(|w| w.set_mode(RADIO_BITRATE));
+    fn set_radio_frequency(&mut self, bitrate: RadioBitrate) {
+        pac::RADIO.mode().write(|w| w.set_mode(radio_mode(bitrate)));
     }
 
     fn configure_crc(&mut self) {
@@ -50,7 +51,7 @@ impl Nrf52Radio {
         radio.crcpoly().write(|w| w.set_crcpoly(0x11021));
     }
 
-    fn configure_payload_format(&mut self) {
+    fn configure_payload_format(&mut self, addr_base_len: u8) {
         let radio = pac::RADIO;
 
         radio.pcnf0().write(|w| {
@@ -69,29 +70,21 @@ impl Nrf52Radio {
             w.set_maxlen(YIP_SUB_PACKET_SIZE as u8);
             w.set_statlen(0);
             w.set_endian(vals::Endian::Big);
-            w.set_balen(RADIO_ADDR_BALEN);
+            w.set_balen(addr_base_len);
             w.set_whiteen(true);
         });
     }
 
-    fn set_base_addr(&mut self) {
+    fn set_base_addr(&mut self, params: &RadioParams) {
         use pac::radio::regs::Prefix0;
         use pac::radio::regs::Prefix1;
 
         let radio = pac::RADIO;
 
-        radio
-            .prefix0()
-            .write_value(Prefix0(u32::from_le_bytes(RADIO_ADDR_PREFIX_0)));
-        radio
-            .prefix1()
-            .write_value(Prefix1(u32::from_le_bytes(RADIO_ADDR_PREFIX_1)));
-        radio
-            .base0()
-            .write_value(u32::from_le_bytes(RADIO_ADDR_BASE_0));
-        radio
-            .base1()
-            .write_value(u32::from_le_bytes(RADIO_ADDR_BASE_1));
+        radio.prefix0().write_value(Prefix0(params.prefix[0]));
+        radio.prefix1().write_value(Prefix1(params.prefix[1]));
+        radio.base0().write_value(params.base[0]);
+        radio.base1().write_value(params.base[1]);
     }
 
     fn set_short(&mut self) {
@@ -112,10 +105,12 @@ impl Nrf52Radio {
     }
 }
 
-pub(crate) const RADIO_BITRATE: Mode = match YIP_RADIO_BITRATE {
-    RadioBitrate::_1mbit => Mode::Ble1mbit,
-    RadioBitrate::_2mbit => Mode::Ble2mbit,
-};
+const fn radio_mode(bitrate: RadioBitrate) -> Mode {
+    match bitrate {
+        RadioBitrate::Mbit1 => Mode::Ble1mbit,
+        RadioBitrate::Mbit2 => Mode::Ble2mbit,
+    }
+}
 
 pub(crate) const RADIO_RAMPUP_MODE: Ru = match YIP_RADIO_RAMPUP_MODE {
     RadioRampup::Normal => Ru::Default,
@@ -136,11 +131,11 @@ pub(crate) const TX_POWER: &[Txpower] = &[
 ];
 
 impl RadioDriver for Nrf52Radio {
-    fn init(&mut self) {
-        self.set_radio_frequency();
+    fn init(&mut self, params: &RadioParams) {
+        self.set_radio_frequency(params.bitrate);
         self.configure_crc();
-        self.set_base_addr();
-        self.configure_payload_format();
+        self.set_base_addr(params);
+        self.configure_payload_format(params.addr_base_len);
         self.set_short();
         self.set_radio_rampup_mode();
     }

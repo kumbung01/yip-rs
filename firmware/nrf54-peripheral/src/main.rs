@@ -67,7 +67,7 @@ async fn main(spawner: Spawner) {
         0,
     );
 
-    let session = yip::peripheral::init(device, PERIPHERAL_ID);
+    let session = yip::peripheral::init(device, PERIPHERAL_ID, yip::Config::default());
 
     #[cfg(feature = "rx-time-measure")]
     {

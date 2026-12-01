@@ -67,7 +67,7 @@ async fn main(spawner: Spawner) {
         seed,
     );
 
-    let sessions = yip::central::init::<2>(device);
+    let sessions = yip::central::init::<2>(device, yip::Config::default());
 
     let b1 = Input::new(p.P1_26, Pull::Up);
     let b2 = Input::new(p.P1_09, Pull::Up);

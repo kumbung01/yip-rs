@@ -41,11 +41,6 @@ cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
 [features]
 default = ["nrf52840"]
 
-# Experimental wire configuration: 350 us slots and a 3-byte base address.
-# Enable on both central and peripheral; default is 500 us / 4-byte base.
-350us-experimental = []
-# nRF52 USB needs the external high-frequency clock even between radio slots.
-nrf52-keep-hfclk = []
 # Opt-in transition diagnostics; no per-packet logging.
 link-diagnostics = []
 # Per-window peripheral RX diagnostics, emitted after ACK setup or retry scheduling.

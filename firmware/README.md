@@ -27,16 +27,15 @@ Radio behavior has not been verified on hardware.
 
 The default radio configuration uses 500 us slots and `BALEN=4` (a five-byte
 address including the prefix). Sub packets hold 18 bytes in both modes.
-To use experimental 350 us slots with `BALEN=3` (a four-byte address), enable
-the feature on both central and peripheral:
+To use experimental 350 us slots with `BALEN=3` (a four-byte address), pass
+the same `yip::Config` to `init` on both central and peripheral:
 
-```powershell
-cargo run --release --features yip/350us-experimental
+```rust
+const CONFIG: yip::Config = yip::Config::new().set_slot_us(350).set_addr_base_len(3);
 ```
 
-For an application dependency, add `"350us-experimental"` to the `yip`
-dependency's `features` list. Without this feature, `cargo run --release`
-uses the default 500 us configuration.
+`yip::Config::default()` is the 500 us configuration. An nRF52 peripheral that
+needs HFCLK between radio slots (USB) adds `.set_keep_hfclk(true)`.
 
 Run `probe-rs list` to find each probe's `VID:PID:SERIAL` identifier.
 

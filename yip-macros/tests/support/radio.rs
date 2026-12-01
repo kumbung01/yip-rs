@@ -6,6 +6,7 @@ pub(crate) mod api;
 #[path = "../../../src/hardware/context.rs"]
 mod context;
 
+use crate::params::{ClockParams, RadioParams};
 use crate::{config::UpdateResult, interrupt::Interrupt, pac::radio::vals::Txpower};
 use api::{ClockDriver, EguDriver, PowerDriver, PpiDriver, RadioDriver};
 
@@ -99,7 +100,7 @@ impl Radio {
     }
 }
 impl RadioDriver for Radio {
-    fn init(&mut self) {}
+    fn init(&mut self, _: &RadioParams) {}
     unsafe fn set_packetptr(&mut self, packet: *mut u8) {
         self.packet = packet as usize;
     }
@@ -126,6 +127,7 @@ pub(crate) struct Clock {
 }
 impl ClockDriver for Clock {
     type Timing = clock::Timing;
+    fn configure(&mut self, _: ClockParams) {}
     fn start_central(&mut self) {}
     fn stop_central(&mut self) {}
     fn set_next_slot_central(&mut self) -> u32 {

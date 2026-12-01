@@ -17,6 +17,7 @@ use crate::link::{Link, LinkState::*, LinkSubstate::*};
 
 use crate::packet::*;
 use crate::packetbuffer::*;
+use crate::params::{ClockParams, Config, PeripheralParams, RadioParams};
 use crate::payload::{ControlCommand, DownHeader, Payload, SyncPacket, UpHeader};
 use crate::pdu::PacketKind;
 use crate::pdu::PacketType;
@@ -101,10 +102,9 @@ impl Retry {
         }
     }
 
-    fn set_limit(&mut self, slot_ticks: u32) {
+    fn set_limit(&mut self, slot_ticks: u32, timeout_ticks: u32) {
         debug_assert!(slot_ticks > 0, "slotsize must be greater than 0");
-        self.limit_slots =
-            Some((us_to_timer_ticks64(TIMEOUT_LIMIT_US_PERIPHERAL) as u32).div_ceil(slot_ticks));
+        self.limit_slots = Some(timeout_ticks.div_ceil(slot_ticks));
     }
 
     fn clear(&mut self) {
@@ -139,6 +139,7 @@ pub struct YipPeripheral {
     slot: Slot,
     rxbuf: PacketBuffer,
     device: DeviceContext<YipInterruptHandler>,
+    params: PeripheralParams,
     id: u8,
 }
 
@@ -175,18 +176,25 @@ pub fn stop() {
 }
 
 /// Initialize the link; RTC/GRTC-to-TIMER ratio calibration blocks for about 500 ms.
-pub fn init(mut device: DeviceContext<YipInterruptHandler>, id: u8) -> YipSession {
+/// Only values derived from `config` are kept.
+pub fn init(
+    mut device: DeviceContext<YipInterruptHandler>,
+    id: u8,
+    config: Config,
+) -> YipSession {
     #[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
     unsafe {
         let mut core = cortex_m::Peripherals::steal();
         core.DCB.enable_trace();
         core.DWT.enable_cycle_counter();
     }
+    device.radio.init(&RadioParams::derive(&config));
+    device.clock.configure(ClockParams::derive(&config));
     device.clock.calibrate_hfclk();
     device.ppi.calibrate_clock_ratio(&mut device.clock);
     let irq = device.egu.irq();
 
-    let mut role = YipPeripheral::new(device, id);
+    let mut role = YipPeripheral::new(device, id, PeripheralParams::derive(&config));
     role.setup();
 
     IRQ_STACK.lock(|cell| {
@@ -299,7 +307,11 @@ impl YipPeripheral {
 }
 
 impl YipPeripheral {
-    pub(crate) fn new(device: DeviceContext<YipInterruptHandler>, id: u8) -> Self {
+    pub(crate) fn new(
+        device: DeviceContext<YipInterruptHandler>,
+        id: u8,
+        params: PeripheralParams,
+    ) -> Self {
         Self {
             timing: Timing::default(),
             idle_heartbeats: 0,
@@ -307,6 +319,7 @@ impl YipPeripheral {
             state: PeripheralState::Idle,
             id: id,
             device,
+            params,
             slot: Slot {
                 link: Link::new(),
                 tx_power: TxpowerState::new(),
@@ -372,6 +385,7 @@ impl YipPeripheral {
 
         let tm = &mut self.timing;
         let rxbuf = &mut self.rxbuf;
+        let params = self.params;
 
         let events = radio.take_interrupt_events();
 
@@ -408,14 +422,14 @@ impl YipPeripheral {
         let Some(loop_us) = ctx
             .slot_ticks
             .checked_mul(ctx.pipes as u32)
-            .filter(|&period| period > 0 && period <= HEARTBEAT_DURATION_US)
+            .filter(|&period| period > 0 && period <= params.heartbeat_us)
         else {
             error!("invalid connection loop duration");
             self.sync_start();
             return;
         };
         tm.loop_us = loop_us;
-        tm.hb_loops = HEARTBEAT_DURATION_US / loop_us;
+        tm.hb_loops = params.heartbeat_us / loop_us;
         if clock.update_sync(tm) == UpdateResult::Failed {
             error!("invalid sync capture");
             self.sync_start();
@@ -430,7 +444,9 @@ impl YipPeripheral {
         // central expects (its NESN), and we expect central's current SN.
         self.slot.link.sn = rxbuf.pdu1.nesn();
         self.slot.link.nesn = rxbuf.pdu1.sn();
-        self.slot.last_retry.set_limit(ctx.slot_ticks);
+        self.slot
+            .last_retry
+            .set_limit(ctx.slot_ticks, params.timeout_ticks);
         self.slot.pkind = PacketKind::Empty;
 
         // Explicitly switch from scan routes to connected RX/ACK routes.

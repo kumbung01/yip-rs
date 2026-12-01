@@ -1,3 +1,4 @@
+use crate::params::RadioParams;
 use embassy_nrf::pac::radio::vals::Txpower;
 
 #[derive(Clone, Copy, Default)]
@@ -14,7 +15,7 @@ pub(crate) struct RadioEvents {
 
 /// Required hardware API. Every chip backend must implement all methods.
 pub(crate) trait RadioDriver {
-    fn init(&mut self);
+    fn init(&mut self, params: &RadioParams);
     /// # Safety
     /// The DMA buffer must remain valid and exclusively accessible to the radio
     /// until the transfer completes or the radio has been disabled.

@@ -6,7 +6,6 @@
 mod config {
     pub const RTC_MASK: u32 = 0x00ff_ffff;
     pub const BASE_RX_MARGIN_US: u32 = 30;
-    pub const RELATIVE_CLOCK_PPM: u32 = 70;
 }
 
 #[path = "../../src/hardware/nrf52/clock.rs"]

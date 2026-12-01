@@ -47,7 +47,7 @@ async fn main(_spawner: Spawner) {
         Irqs,
         0,
     );
-    let session = yip::peripheral::init(device, 0);
+    let session = yip::peripheral::init(device, 0, yip::Config::default());
     let (reader, _writer) = session.split();
     yip::peripheral::start();
     loop {

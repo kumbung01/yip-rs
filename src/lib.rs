@@ -14,6 +14,7 @@ pub(crate) mod link;
 mod linkedlist;
 mod packet;
 mod packetbuffer;
+mod params;
 pub(crate) mod payload;
 mod pdu;
 mod role;
@@ -27,6 +28,7 @@ pub use central::YipCentral;
 pub use hardware::device::*;
 #[doc(hidden)]
 pub use packet::{Packet, PacketHandle};
+pub use params::{Config, RadioBitrate};
 pub use session::{YipEvent, YipReader, YipSession, YipWriter};
 
 use embassy_nrf::pac;

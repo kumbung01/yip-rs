@@ -1,8 +1,12 @@
 use crate::config::UpdateResult;
+use crate::params::ClockParams;
 
 /// Required hardware API. Every chip backend must implement all methods.
 pub(crate) trait ClockDriver {
     type Timing;
+
+    /// Replace the timing values derived from the link configuration.
+    fn configure(&mut self, params: ClockParams);
 
     fn start_central(&mut self);
     fn stop_central(&mut self);

@@ -67,7 +67,7 @@ async fn main(spawner: Spawner) {
         seed,
     );
 
-    let sessions = yip::central::init::<LINKS>(device);
+    let sessions = yip::central::init::<LINKS>(device, yip::Config::default());
 
     // nRF54 DK button pins, active-low with pull-ups.
     let b1 = Input::new(p.P1_26, Pull::Up);

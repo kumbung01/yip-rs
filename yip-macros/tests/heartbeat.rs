@@ -34,12 +34,11 @@ mod config {
     pub const YIP_SUB_PACKET_SIZE: usize = 18;
     pub const YIP_POOL_SIZE: usize = 16;
     pub const YIP_MAX_LINK_COUNT: usize = 7;
-    pub const YIP_SLOTSIZE_US: u64 = 500;
-    pub const HEARTBEAT_DURATION_US: u32 = 500_000;
-    pub const TIMEOUT_LIMIT_US_CENTRAL: u32 = 1_000_000;
-    pub const TIMEOUT_LIMIT_US_PERIPHERAL: u32 = 500_000;
     pub const RADIO_RSSI_PADDING_BYTES: usize = 4;
-    pub const ADDR_DELAY_TICKS: u32 = 68;
+    pub const TIMER_TICKS_PER_US: u32 = 1;
+    pub const RADIO_RAMPUP_TIMER_TICKS: u32 = 40;
+    pub const RADIO_PREAMBLE_BITS: u32 = 16;
+    pub const RADIO_CRC_LEN_BYTES: u32 = 2;
     pub const CHANNELS: u32 = 39;
     pub const RSSI_BASELINE: u8 = 60;
     pub const RSSI_DIFF_THRESHOLD_UP: i16 = 4;
@@ -61,6 +60,8 @@ mod linkedlist;
 mod packet;
 #[path = "../../src/packetbuffer.rs"]
 mod packetbuffer;
+#[path = "../../src/params.rs"]
+mod params;
 #[path = "../../src/payload.rs"]
 mod payload;
 #[path = "../../src/pdu.rs"]
@@ -78,7 +79,11 @@ mod central {
         pub fn test_peer(sn: bool) -> Box<Self> {
             CHANNELS.link_ep(0).clear();
             while crate::take_event(&CHANNELS.session_ep(0)).is_some() {}
-            let mut peer = Box::new(Self::new(DeviceContext::default(), 2));
+            let mut peer = Box::new(Self::new(
+                DeviceContext::default(),
+                2,
+                CentralParams::derive(&Config::new()),
+            ));
             peer.slots[0].link.state = Connected(Normal);
             peer.slots[0].link.sn = sn;
             peer.slots[0].link.nesn = sn;
@@ -135,14 +140,18 @@ mod peripheral {
         pub fn test_peer(sn: bool) -> Box<Self> {
             CHANNELS.link_ep(0).clear();
             while crate::take_event(&CHANNELS.session_ep(0)).is_some() {}
-            let mut peer = Box::new(Self::new(DeviceContext::default(), 0));
+            let mut peer = Box::new(Self::new(
+                DeviceContext::default(),
+                0,
+                PeripheralParams::derive(&Config::new()),
+            ));
             peer.slot.link.state = Connected(Normal);
             peer.slot.link.sn = sn;
             peer.slot.link.nesn = sn;
             peer.device.context.pipes = 2;
             peer.timing.loop_us = 1000;
             peer.timing.hb_loops = 500;
-            peer.slot.last_retry.set_limit(500);
+            peer.slot.last_retry.set_limit(500, peer.params.timeout_ticks);
             peer
         }
         pub fn receive(&mut self, packet: Option<&[u8]>, slot: u32, hb: bool) -> Option<Vec<u8>> {
@@ -596,4 +605,37 @@ fn sync_adopts_central_numbers_from_the_peers_point_of_view() {
     let [ep] = YipPeripheral::session_endpoints();
     assert_eq!(ep.rx.try_receive().unwrap().as_ref(), &[7, 8]);
     assert!(ep.rx.try_receive().is_none());
+}
+
+#[test]
+fn default_config_derives_the_previous_build_constants() {
+    use params::{CentralParams, ClockParams, Config, PeripheralParams};
+    let clock = ClockParams::derive(&Config::new());
+    assert_eq!(clock.slot_us, 500);
+    assert_eq!(clock.addr_delay_ticks, 68);
+    assert_eq!(clock.header_ticks, 6);
+    assert_eq!(clock.ticks_per_byte, 4);
+    assert_eq!(clock.ack_chain_delay_ticks, 12);
+    assert_eq!(clock.sync_timeout_ticks, 250_000);
+    assert_eq!(clock.relative_clock_ppm, 70);
+    assert!(!clock.keep_hfclk);
+    let central = CentralParams::derive(&Config::new());
+    assert_eq!((central.timeout_slots, central.heartbeat_slots), (2_000, 1_000));
+    let peripheral = PeripheralParams::derive(&Config::default());
+    assert_eq!(peripheral.heartbeat_us, 500_000);
+    assert_eq!(peripheral.timeout_ticks, 500_000);
+}
+
+#[test]
+fn setters_replace_the_350us_feature() {
+    use params::{CentralParams, ClockParams, Config, RadioParams};
+    const CONFIG: Config = Config::new().set_slot_us(350).set_addr_base_len(3);
+    let clock = ClockParams::derive(&CONFIG);
+    assert_eq!(clock.slot_us, 350);
+    assert_eq!(clock.addr_delay_ticks, 64, "one address byte less at 2 Mbit");
+    assert_eq!(CentralParams::derive(&CONFIG).timeout_slots, 2_858);
+    let radio = RadioParams::derive(&CONFIG);
+    assert_eq!(radio.addr_base_len, 3);
+    assert_eq!(radio.base, [0xE7E7_E7E7, 0xC2C2_C2C2]);
+    assert_eq!(radio.prefix, [0xC4C3_C2E7, 0xC8C7_C6C5]);
 }

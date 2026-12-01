@@ -31,7 +31,7 @@ async fn main(spawner: Spawner) {
         Irqs,
         0,
     );
-    let session = yip::peripheral::init(device, PIPE);
+    let session = yip::peripheral::init(device, PIPE, yip::Config::default());
     spawner.spawn(traffic(session).unwrap());
     yip::peripheral::start();
 }

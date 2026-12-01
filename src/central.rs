@@ -18,6 +18,7 @@ use crate::hop::get_channel;
 use crate::link::{Link, LinkState::*};
 use crate::packet::CurrentPacket;
 use crate::packet::PacketChannels;
+use crate::params::{CentralParams, ClockParams, Config, RadioParams};
 use crate::role::private::*;
 use crate::session::YipSession;
 use crate::signal::RssiState;
@@ -25,9 +26,7 @@ use crate::signal::RssiState;
 struct Alive(u32);
 
 impl Alive {
-    fn is_timeout(&mut self, slot_now: u32) -> bool {
-        let limit_slots = TIMEOUT_LIMIT_US_CENTRAL.div_ceil(YIP_SLOTSIZE_US as u32);
-
+    fn is_timeout(&mut self, slot_now: u32, limit_slots: u32) -> bool {
         slot_now.wrapping_sub(self.0) > limit_slots
     }
 
@@ -57,11 +56,18 @@ impl Slot {
     }
 }
 
-pub fn init<const W: usize>(device: DeviceContext<YipInterruptHandler>) -> [YipSession; W] {
+/// Initialize the central with `W` links. Only values derived from `config`
+/// are kept.
+pub fn init<const W: usize>(
+    mut device: DeviceContext<YipInterruptHandler>,
+    config: Config,
+) -> [YipSession; W] {
+    device.radio.init(&RadioParams::derive(&config));
+    device.clock.configure(ClockParams::derive(&config));
     let irq = device.egu.irq();
 
     IRQ_STACK.lock(|cell| {
-        *cell.borrow_mut() = Some(YipCentral::new(device, W));
+        *cell.borrow_mut() = Some(YipCentral::new(device, W, CentralParams::derive(&config)));
     });
 
     unsafe {
@@ -97,6 +103,7 @@ pub struct YipCentral {
     turn: usize,
     slots: [Slot; YIP_MAX_LINK_COUNT],
     device: DeviceContext<YipInterruptHandler>,
+    params: CentralParams,
     // First slot, last slot, and count of ID 0 polls with no received address.
     #[cfg(all(feature = "ack-diagnostics", feature = "nrf52840"))]
     ack_quiet: Option<(u32, u32, u32)>,
@@ -169,7 +176,7 @@ impl YipCentral {
             ..
         } = &mut self.device;
 
-        context.slot_ticks = YIP_SLOTSIZE_US as u32;
+        context.slot_ticks = self.params.slot_us;
         ppi.configure_central(clock, egu);
         self.state = CentralState::Idle;
     }
@@ -188,7 +195,11 @@ impl YipCentral {
 }
 
 impl YipCentral {
-    pub(crate) fn new(device: DeviceContext<YipInterruptHandler>, pipes: usize) -> Self {
+    pub(crate) fn new(
+        device: DeviceContext<YipInterruptHandler>,
+        pipes: usize,
+        params: CentralParams,
+    ) -> Self {
         debug_assert!(pipes <= YIP_MAX_LINK_COUNT);
 
         let seed = device.context.refslot;
@@ -196,6 +207,7 @@ impl YipCentral {
             state: CentralState::Idle,
             turn: 0,
             device,
+            params,
             #[cfg(all(feature = "ack-diagnostics", feature = "nrf52840"))]
             ack_quiet: None,
             slots: core::array::from_fn(|i| Slot {
@@ -343,6 +355,7 @@ impl YipCentral {
             epoch,
         } = &mut self.slots[self.turn];
         let ep = CHANNELS.link_ep(self.turn);
+        let timeout_slots = self.params.timeout_slots;
 
         let events = radio.take_interrupt_events();
 
@@ -371,12 +384,13 @@ impl YipCentral {
                 quiet.1 = ctx.refslot;
                 quiet.2 += 1;
             }
-            let quiet_due = self.ack_quiet.is_some_and(|(first, last, _)| {
-                last.wrapping_sub(first) >= HEARTBEAT_DURATION_US.div_ceil(YIP_SLOTSIZE_US as u32)
-            });
+            let heartbeat_slots = self.params.heartbeat_slots;
+            let quiet_due = self
+                .ack_quiet
+                .is_some_and(|(first, last, _)| last.wrapping_sub(first) >= heartbeat_slots);
             let disconnect_due = !events.crc_ok
                 && matches!(link.state, Connected(..))
-                && alive.is_timeout(ctx.refslot);
+                && alive.is_timeout(ctx.refslot, timeout_slots);
             if result.is_some() || quiet_due || disconnect_due {
                 if let Some((first, last, count)) = self.ack_quiet.take() {
                     link_diagnostic!(
@@ -386,7 +400,7 @@ impl YipCentral {
                         last,
                         count,
                         alive.0,
-                        last.wrapping_sub(alive.0) as u64 * YIP_SLOTSIZE_US / 1_000,
+                        last.wrapping_sub(alive.0) as u64 * u64::from(ctx.slot_ticks) / 1_000,
                         link.state
                     );
                 }
@@ -411,14 +425,14 @@ impl YipCentral {
 
         if !events.crc_ok {
             if matches!(link.state, Connected(..)) {
-                if alive.is_timeout(ctx.refslot) {
+                if alive.is_timeout(ctx.refslot, timeout_slots) {
                     link.set_state(Disconnected, &ep.rx);
                     link_diagnostic!(
                         "LINK C TIMEOUT id={} slot={} last_crc_slot={} age_us={} kind={:?} sn={} nesn={} rxready={}",
                         self.turn,
                         ctx.refslot,
                         alive.0,
-                        ctx.refslot.wrapping_sub(alive.0) as u64 * YIP_SLOTSIZE_US,
+                        ctx.refslot.wrapping_sub(alive.0) as u64 * u64::from(ctx.slot_ticks),
                         *pkind,
                         link.sn,
                         link.nesn,
@@ -441,7 +455,7 @@ impl YipCentral {
                 self.turn,
                 ctx.refslot,
                 alive.0,
-                ctx.refslot.wrapping_sub(alive.0) as u64 * YIP_SLOTSIZE_US,
+                ctx.refslot.wrapping_sub(alive.0) as u64 * u64::from(ctx.slot_ticks),
                 buf.pdu1.sn(),
                 buf.pdu1.nesn()
             );

@@ -51,7 +51,7 @@ async fn main(spawner: Spawner) {
         0,
     );
 
-    let session = yip::peripheral::init(device, 0);
+    let session = yip::peripheral::init(device, 0, yip::Config::default());
     let b1 = Input::new(p.P0_11, Pull::Up);
     let b2 = Input::new(p.P0_12, Pull::Up);
     let b3 = Input::new(p.P0_24, Pull::Up);

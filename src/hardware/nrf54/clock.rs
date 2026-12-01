@@ -12,7 +12,7 @@ use embassy_nrf::{Peri, PeripheralType, peripherals, timer::Timer};
 #[cfg(target_arch = "arm")]
 use crate::config::*;
 #[cfg(target_arch = "arm")]
-use crate::pdu::*;
+use crate::params::ClockParams;
 
 #[path = "clock/ratio.rs"]
 pub(crate) mod ratio;
@@ -100,6 +100,7 @@ pub(crate) struct Nrf54Clock {
     pub(crate) hfclk_requested: bool,
     hfclk_startup_us: u32,
     pub(crate) ratio: GrtcRatio,
+    params: ClockParams,
 }
 
 #[cfg(target_arch = "arm")]
@@ -130,6 +131,7 @@ impl Nrf54Clock {
             hfclk_requested: embassy_nrf::pac::CLOCK.xo().run().read().status(),
             hfclk_startup_us: 0,
             ratio: GrtcRatio::nominal(),
+            params: ClockParams::DEFAULT,
         }
     }
 }
@@ -151,6 +153,10 @@ pub(crate) type Timing = crate::hardware::api::clock::Timing<Timestamp>;
 impl ClockDriver for Nrf54Clock {
     type Timing = Timing;
 
+    fn configure(&mut self, params: ClockParams) {
+        self.params = params;
+    }
+
     fn start_central(&mut self) {
         // Slots are counted from `ts` on the shared GRTC, which keeps running
         // while stopped. Restart the count from now, as nRF52 does by clearing
@@ -169,11 +175,12 @@ impl ClockDriver for Nrf54Clock {
         let now_us = Instant::now().as_micros();
         let radio_margin_us = ISR_MARGIN_US;
         let elapsed_us = (now_us - self.ts.to_num::<u64>()) as u32;
-        let slot_diff = (elapsed_us + radio_margin_us).div_ceil(YIP_SLOTSIZE_US as u32);
+        let slot_us = self.params.slot_us;
+        let slot_diff = (elapsed_us + radio_margin_us).div_ceil(slot_us);
         let tx_start = self
             .ts
             .to_num::<u64>()
-            .wrapping_add((slot_diff).wrapping_mul(YIP_SLOTSIZE_US as u32) as u64);
+            .wrapping_add((slot_diff).wrapping_mul(slot_us) as u64);
 
         self.ts = Timestamp::from_num(tx_start);
 
@@ -183,29 +190,22 @@ impl ClockDriver for Nrf54Clock {
     }
 
     fn set_timeout_central(&mut self, bytes: usize) -> u32 {
-        const HEADER_BITS: u32 = PduByte0::LENGTH_BIT_COUNT as u32 + PduByte1::S1_BITS as u32;
-
-        const HEADER_TICKS: u32 = {
-            debug_assert!(RADIO_BITS_PER_US > 0);
-
-            (HEADER_BITS * TIMER_TICKS_PER_US).div_ceil(RADIO_BITS_PER_US)
-        };
-
-        let tx_ticks = ADDR_DELAY_TICKS
-            + HEADER_TICKS
-            + (bytes as u32 + RADIO_CRC_LEN_BYTES) * TIMER_TICKS_PER_BYTE;
+        let p = self.params;
+        let tx_ticks = p.addr_delay_ticks
+            + p.header_ticks
+            + (bytes as u32 + RADIO_CRC_LEN_BYTES) * p.ticks_per_byte;
         // Address deadline for the reply: a matched RXADDRESS stops TIMER10
         // (see `configure_central`), so the reply's airtime is not part of it.
         // Replies start on hardware TXREADY.
-        let rx_ticks = ADDR_DELAY_TICKS;
+        let rx_ticks = p.addr_delay_ticks;
 
         let timeout_ticks =
-            tx_ticks + rx_ticks + ACK_CHAIN_DELAY_TICKS + TIMEOUT_MARGIN_TIMER_TICKS;
+            tx_ticks + rx_ticks + p.ack_chain_delay_ticks + TIMEOUT_MARGIN_TIMER_TICKS;
         debug_assert!(
-            timeout_ticks < us_to_timer_ticks32(YIP_SLOTSIZE_US as u32 - TIMESLOT_MARGIN_US),
+            timeout_ticks < us_to_timer_ticks32(p.slot_us - TIMESLOT_MARGIN_US),
             "timeout_ticks: {}, slotsize timeout: {}",
             timeout_ticks,
-            us_to_timer_ticks32(YIP_SLOTSIZE_US as u32 - TIMESLOT_MARGIN_US)
+            us_to_timer_ticks32(p.slot_us - TIMESLOT_MARGIN_US)
         );
 
         self.timer.cc(0).write(timeout_ticks);
@@ -319,8 +319,7 @@ impl ClockDriver for Nrf54Clock {
         self.timer.stop();
         self.timer.clear();
         self.timer.cc(2).write(0);
-        let timeout = us_to_timer_ticks32(PERIPHERAL_SYNC_TIMEOUT_US);
-        self.timer.cc(1).write(timeout);
+        self.timer.cc(1).write(self.params.sync_timeout_ticks);
         self.ts = Timestamp::from_num(at);
         self.grtc.set_compare(at);
     }
@@ -371,7 +370,7 @@ impl ClockDriver for Nrf54Clock {
         }
         let elapsed_us = self.ratio.grtc_to_timer(elapsed as u32);
         let horizon = elapsed_us + 4 * tm.loop_us + 2_000;
-        let rx_margin_us = BASE_RX_MARGIN_US + (horizon * RELATIVE_CLOCK_PPM).div_ceil(1_000_000);
+        let rx_margin_us = BASE_RX_MARGIN_US + (horizon * self.params.relative_clock_ppm).div_ceil(1_000_000);
         let min_grtc = elapsed as u32 + SCHEDULE_MARGIN_US + startup_us;
         // Start below the anchor fraction; the exact comparison selects the first safe slot.
         let distance_us = self.ratio.grtc_to_timer(min_grtc - 1) + rx_margin_us;
@@ -395,11 +394,11 @@ impl ClockDriver for Nrf54Clock {
         // or CRCERROR. timing-diagnostics needs TIMER10 running for its
         // completion-latency captures, so it keeps the full-packet deadline.
         let packet_airtime = if cfg!(feature = "timing-diagnostics") {
-            PACKETBUF_AIRTIME_TICKS
+            self.params.packet_airtime_ticks
         } else {
             0
         };
-        let timeout = ADDR_DELAY_TICKS
+        let timeout = self.params.addr_delay_ticks
             + packet_airtime
             + TIMEOUT_MARGIN_TIMER_TICKS
             + us_to_timer_ticks32(2 * rx_margin_us);
@@ -412,7 +411,12 @@ impl ClockDriver for Nrf54Clock {
     }
 
     fn update_sync(&mut self, tm: &mut Timing) -> UpdateResult {
-        let Some(sync) = self.timer.cc(2).read().checked_sub(ADDR_DELAY_TICKS) else {
+        let Some(sync) = self
+            .timer
+            .cc(2)
+            .read()
+            .checked_sub(self.params.addr_delay_ticks)
+        else {
             return UpdateResult::Failed;
         };
         let Some(new_ts) = captured_timestamp(self.ts, sync, self.ratio) else {

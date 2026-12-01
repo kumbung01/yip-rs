@@ -1,4 +1,3 @@
-use crate::hardware::api::RadioDriver;
 use crate::hardware::context::SlotContext;
 use crate::hardware::{
     clock::Nrf52Clock,
@@ -69,11 +68,9 @@ impl<H> DeviceContext<H> {
         let egu = Nrf52Egu::new(egu);
         register_egu(egu.regs());
 
-        let mut radio = Nrf52Radio::new(radio);
-        radio.init();
-
         Self {
-            radio,
+            // Role init configures the radio and clock from the link `Config`.
+            radio: Nrf52Radio::new(radio),
             clock: Nrf52Clock::new(rtc, timer),
             ppi: Nrf52Ppi::new(channels, group.into()),
             egu,
