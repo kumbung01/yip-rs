@@ -1,4 +1,5 @@
-//! nRF54LM20 central/peripheral backend using GRTC, TIMER10 and DPPI/PPIB.
+//! nRF54LM20 and nRF54L15 central/peripheral backend using GRTC, TIMER10 and
+//! DPPI/PPIB. The chips differ only where a `cfg` says so.
 
 pub(crate) mod clock;
 pub(crate) mod device;

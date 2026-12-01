@@ -233,6 +233,13 @@ impl Nrf54Ppi {
             self.connect_grtc(clock, &[timer.subscribe_capture(capture)]);
             self.activate(&[0]);
             clock.grtc.set_compare(at);
+            // nRF54L15 has no CCEN.PASTCC status: a compare armed in the past
+            // fires at once, so check the arming time against the counter.
+            #[cfg(feature = "nrf54l15")]
+            assert!(
+                Instant::now().as_micros() < at,
+                "GRTC calibration compare armed too late"
+            );
             while timer.cc(capture).read() == 0 {
                 timer.tasks_capture(0).write_value(1);
                 assert!(
@@ -240,6 +247,7 @@ impl Nrf54Ppi {
                     "GRTC/TIMER capture timed out"
                 );
             }
+            #[cfg(feature = "nrf54lm20")]
             assert!(
                 !pac::GRTC.cc(clock.grtc_num()).ccen().read().pastcc(),
                 "GRTC calibration compare armed too late"

@@ -18,7 +18,7 @@ use crate::pdu::{PduByte0, PduByte1};
 pub enum RadioBitrate {
     Mbit1,
     Mbit2,
-    #[cfg(feature = "nrf54lm20")]
+    #[cfg(feature = "_nrf54")]
     Mbit4,
 }
 
@@ -27,7 +27,7 @@ impl RadioBitrate {
         match self {
             Self::Mbit1 => 1,
             Self::Mbit2 => 2,
-            #[cfg(feature = "nrf54lm20")]
+            #[cfg(feature = "_nrf54")]
             Self::Mbit4 => 4,
         }
     }
@@ -38,8 +38,11 @@ impl RadioBitrate {
         match self {
             Self::Mbit1 => 2 * (600 + 9_400),
             Self::Mbit2 => 2 * (600 + 5_000),
-            #[cfg(feature = "nrf54lm20")]
-            Self::Mbit4 => 5_000, // Provisional round-trip budget pending measurement.
+            #[cfg(feature = "_nrf54")]
+            // Measured as reply ADDRESS minus nominal airtime: nRF54LM20 central,
+            // nRF54L15 peripheral, 6 to 7 us (average 6.95) over 380 exchanges.
+            // The same measurement at 2 Mbit gives 11.5 us against 11.2 above.
+            Self::Mbit4 => 7_000,
         }
     }
 }

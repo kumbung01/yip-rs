@@ -106,7 +106,7 @@ const fn radio_mode(bitrate: RadioBitrate) -> Mode {
     match bitrate {
         RadioBitrate::Mbit1 => Mode::Ble1mbit,
         RadioBitrate::Mbit2 => Mode::Ble2mbit,
-        #[cfg(feature = "nrf54lm20")]
+        #[cfg(feature = "_nrf54")]
         RadioBitrate::Mbit4 => Mode::Nrf4mbit0bt6,
     }
 }

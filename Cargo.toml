@@ -55,9 +55,17 @@ ack-diagnostics-id1 = ["ack-diagnostics"]
 
 nrf52840 = ["embassy-nrf/nrf52840"]
 nrf54lm20 = [
+    "_nrf54",
     "embassy-nrf/nrf54lm20-app-s",
     "embassy-nrf/time-driver-grtc",
 ]
+nrf54l15 = [
+    "_nrf54",
+    "embassy-nrf/nrf54l15-app-s",
+    "embassy-nrf/time-driver-grtc",
+]
+# Internal: the shared nRF54L backend. Select a chip feature instead.
+_nrf54 = []
 defmt = ["dep:defmt"]
 log = ["dep:log"]
 

@@ -11,6 +11,9 @@ Explicit nRF54 role entry points are available in
 Cargo workspace, linker memory map and target configuration. See their READMEs
 for build commands, button pins and start/stop behavior.
 
+[`xiao-nrf54l15-peripheral`](xiao-nrf54l15-peripheral/README.md) is an nRF54L15
+peripheral for the Seeed XIAO nRF54L15, flashed through its onboard CMSIS-DAP probe.
+
 `central`, `central2`, and `peripheral` are separate Cargo workspaces that depend on the
 root `yip` library. Each selects its own chip features in `Cargo.toml` and
 its build target and runner in `.cargo/config.toml`.

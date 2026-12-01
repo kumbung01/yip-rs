@@ -1,0 +1,31 @@
+[package]
+name = "yip-xiao-nrf54l15-peripheral"
+version = "0.1.0"
+edition = "2024"
+
+# Keep each firmware's dependency features and build output independent.
+[workspace]
+
+[dependencies]
+embassy-time = { version = "0.5" }
+yip = { path = "../..", default-features = false, features = ["nrf54l15", "defmt"] }
+embassy-nrf = { version = "0.11", features = ["nrf54l15-app-s", "gpiote", "unstable-pac", "time"] }
+embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executor-thread"] }
+embassy-futures = { version = "0.1" }
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7.5"
+defmt = "1"
+defmt-rtt = { version = "1", features = ["disable-blocking-mode"] }
+
+[profile.dev]
+opt-level = 2
+
+[profile.release]
+debug = 2
+
+[patch.crates-io]
+embassy-nrf = { path = "C:/git/rust/embassy/embassy-nrf" }
+embassy-time = { path = "C:/git/rust/embassy/embassy-time" }
+embassy-sync = { path = "C:/git/rust/embassy/embassy-sync" }
+embassy-futures = { path = "C:/git/rust/embassy/embassy-futures" }
+embassy-executor = { path = "C:/git/rust/embassy/embassy-executor" }

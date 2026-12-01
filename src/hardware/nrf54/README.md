@@ -193,3 +193,16 @@ and the local Embassy `time_driver.rs` for the CCL-then-CCH compare sequence.
 [err20]: https://docs.nordicsemi.com/r/bundle/errata_nrf54lm20b_rev1/page/err/nrf54lm20b/rev1/latest/anomaly_20b_20.html
 [err39]: https://docs.nordicsemi.com/r/bundle/errata_nrf54lm20b_rev1/page/err/nrf54lm20b/rev1/latest/anomaly_20b_39.html
 [err63]: https://docs.nordicsemi.com/r/bundle/errata_nrf54lm20b_rev1/page/err/nrf54lm20b/rev1/latest/anomaly_20b_63.html
+
+## nRF54L15
+
+The `nrf54l15` feature uses this backend unchanged except for two `cfg` branches:
+
+- GRTC has no `CCEN.PASTCC` status on nRF54L15, so ratio calibration checks
+  the arming time against the counter instead of reading the bit.
+- `RRAMC.POWER.LOWPOWERCONFIG.MODE` is encoded differently: the reset default
+  restored outside connected RX is `PowerDown` (0) on nRF54L15 and `PowerOff`
+  (0) on nRF54LM20. nRF54L15's own `PowerOff` (3) and `Nap` (2) are not used.
+
+RADIO, TIMER, DPPIC, PPIB and EGU register definitions are identical, and
+errata 20 and 39 apply to both chips.

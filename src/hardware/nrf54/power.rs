@@ -16,7 +16,7 @@ impl PowerDriver for Nrf54Power {
     fn stop_peripheral(&mut self) {
         // Erratum 20: CONSTLAT is only needed while RADIO is active.
         pac::POWER.tasks_lowpwr().write_value(1);
-        set_rram_mode(pac::rramc::vals::Mode::PowerOff);
+        set_rram_mode(RRAM_IDLE_MODE);
         cortex_m::asm::dsb();
         pac::ICACHE.enable().write(|w| w.set_enable(false));
         cortex_m::asm::dsb();
@@ -30,9 +30,16 @@ impl PowerDriver for Nrf54Power {
     }
 
     fn finish_rx(&mut self) {
-        set_rram_mode(pac::rramc::vals::Mode::PowerOff);
+        set_rram_mode(RRAM_IDLE_MODE);
     }
 }
+
+/// Reset-default RRAM low-power mode, restored outside connected RX. The two
+/// chips encode it differently: nRF54L15 also has deeper Nap and PowerOff modes.
+#[cfg(feature = "nrf54lm20")]
+const RRAM_IDLE_MODE: pac::rramc::vals::Mode = pac::rramc::vals::Mode::PowerOff;
+#[cfg(feature = "nrf54l15")]
+const RRAM_IDLE_MODE: pac::rramc::vals::Mode = pac::rramc::vals::Mode::PowerDown;
 
 /// RRAMC is global: applications sharing it must coordinate this policy.
 fn set_rram_mode(mode: pac::rramc::vals::Mode) {

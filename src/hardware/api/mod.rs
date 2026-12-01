@@ -10,6 +10,7 @@
 //! ```text
 //! cargo check --lib --features defmt --target thumbv7em-none-eabihf
 //! cargo check --lib --no-default-features --features nrf54lm20,defmt --target thumbv8m.main-none-eabihf
+//! cargo check --lib --no-default-features --features nrf54l15,defmt --target thumbv8m.main-none-eabihf
 //! ```
 
 pub(crate) mod clock;
