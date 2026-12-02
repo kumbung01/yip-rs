@@ -21,6 +21,8 @@ macro_rules! link_diagnostic {
     ($($arg:tt)*) => {};
 }
 macro_rules! error { ($($arg:tt)*) => { eprintln!($($arg)*) }; }
+// `config!` expands to `$crate::Config`, as re-exported by the yip crate root.
+use params::Config;
 fn enable_start() {}
 fn trigger_start() {}
 
@@ -639,6 +641,23 @@ fn setters_replace_the_350us_feature() {
     assert_eq!(radio.addr_base_len, 3);
     assert_eq!(radio.base, [0xE7E7_E7E7, 0xC2C2_C2C2]);
     assert_eq!(radio.prefix, [0xC4C3_C2E7, 0xC8C7_C6C5]);
+}
+
+#[test]
+fn config_macro_maps_fields_to_setters() {
+    use params::{ClockParams, RadioParams};
+    const CONFIG: Config = config! {
+        base_addrs: [[0x11, 0x22, 0x33, 0x44], [0xA1, 0xA2, 0xA3, 0xA4]],
+        slot_us: 350,
+    };
+    let radio = RadioParams::derive(&CONFIG);
+    assert_eq!(radio.base, [0x4433_2211, 0xA4A3_A2A1]);
+    assert_eq!(radio.addr_base_len, 4, "fields left out keep the defaults");
+    assert_eq!(ClockParams::derive(&CONFIG).slot_us, 350);
+    const BASE1: Config = config! { base1: [0xA1, 0xA2, 0xA3, 0xA4] };
+    assert_eq!(RadioParams::derive(&BASE1).base, [0xE7E7_E7E7, 0xA4A3_A2A1]);
+    const DEFAULT: Config = config! {};
+    assert_eq!(RadioParams::derive(&DEFAULT).base, [0xE7E7_E7E7, 0xC2C2_C2C2]);
 }
 
 #[test]

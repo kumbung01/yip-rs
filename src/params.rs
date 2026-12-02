@@ -137,6 +137,18 @@ impl Config {
         self
     }
 
+    /// Base address of pipe 0 (RADIO `BASE0`).
+    pub const fn set_base0(mut self, base: [u8; 4]) -> Self {
+        self.base_addrs[0] = base;
+        self
+    }
+
+    /// Base address of pipes 1 to 7 (RADIO `BASE1`).
+    pub const fn set_base1(mut self, base: [u8; 4]) -> Self {
+        self.base_addrs[1] = base;
+        self
+    }
+
     /// Address prefix byte of each pipe.
     pub const fn set_addr_prefixes(mut self, prefixes: [u8; 8]) -> Self {
         self.addr_prefixes = prefixes;
@@ -192,6 +204,70 @@ impl Default for Config {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Builds a [`Config`] from `field: value` pairs; fields left out keep the
+/// [`Config::new`] defaults. Each field maps to the `set_*` method of the same
+/// name, so the result is usable in a `const`:
+///
+/// ```ignore
+/// const CONFIG: yip::Config = yip::config! {
+///     base_addrs: [[0x11, 0x22, 0x33, 0x44], [0xA1, 0xA2, 0xA3, 0xA4]],
+///     addr_prefixes: [0xE7, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7, 0xC8],
+///     slot_us: 350,
+/// };
+/// ```
+#[macro_export]
+macro_rules! config {
+    (@set $c:expr;) => { $c };
+    (@set $c:expr; slot_us: $v:expr, $($rest:tt)*) => {
+        $crate::config!(@set $c.set_slot_us($v); $($rest)*)
+    };
+    (@set $c:expr; bitrate: $v:expr, $($rest:tt)*) => {
+        $crate::config!(@set $c.set_bitrate($v); $($rest)*)
+    };
+    (@set $c:expr; addr_base_len: $v:expr, $($rest:tt)*) => {
+        $crate::config!(@set $c.set_addr_base_len($v); $($rest)*)
+    };
+    (@set $c:expr; base_addrs: $v:expr, $($rest:tt)*) => {
+        $crate::config!(@set $c.set_base_addrs($v); $($rest)*)
+    };
+    (@set $c:expr; base0: $v:expr, $($rest:tt)*) => {
+        $crate::config!(@set $c.set_base0($v); $($rest)*)
+    };
+    (@set $c:expr; base1: $v:expr, $($rest:tt)*) => {
+        $crate::config!(@set $c.set_base1($v); $($rest)*)
+    };
+    (@set $c:expr; addr_prefixes: $v:expr, $($rest:tt)*) => {
+        $crate::config!(@set $c.set_addr_prefixes($v); $($rest)*)
+    };
+    (@set $c:expr; heartbeat_us: $v:expr, $($rest:tt)*) => {
+        $crate::config!(@set $c.set_heartbeat_us($v); $($rest)*)
+    };
+    (@set $c:expr; sync_timeout_us: $v:expr, $($rest:tt)*) => {
+        $crate::config!(@set $c.set_sync_timeout_us($v); $($rest)*)
+    };
+    (@set $c:expr; central_timeout_us: $v:expr, $($rest:tt)*) => {
+        $crate::config!(@set $c.set_central_timeout_us($v); $($rest)*)
+    };
+    (@set $c:expr; peripheral_timeout_us: $v:expr, $($rest:tt)*) => {
+        $crate::config!(@set $c.set_peripheral_timeout_us($v); $($rest)*)
+    };
+    (@set $c:expr; peripheral_lfclk_ppm: $v:expr, $($rest:tt)*) => {
+        $crate::config!(@set $c.set_peripheral_lfclk_ppm($v); $($rest)*)
+    };
+    (@set $c:expr; central_schedule_ppm: $v:expr, $($rest:tt)*) => {
+        $crate::config!(@set $c.set_central_schedule_ppm($v); $($rest)*)
+    };
+    (@set $c:expr; keep_hfclk: $v:expr, $($rest:tt)*) => {
+        $crate::config!(@set $c.set_keep_hfclk($v); $($rest)*)
+    };
+    (@set $c:expr; $key:ident: $($rest:tt)*) => {
+        compile_error!(concat!("unknown yip::Config field: ", stringify!($key)))
+    };
+    ($($key:ident: $value:expr),* $(,)?) => {
+        $crate::config!(@set $crate::Config::new(); $($key: $value,)*)
+    };
 }
 
 /// RADIO register values, written once by `RadioDriver::init`.

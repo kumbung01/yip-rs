@@ -37,6 +37,17 @@ the same `yip::Config` to `init` on both central and peripheral:
 const CONFIG: yip::Config = yip::Config::new().set_slot_us(350).set_addr_base_len(3);
 ```
 
+The same settings can be written as fields with `yip::config!`, for example
+to change the base addresses (`[0]` for pipe 0, `[1]` for pipes 1 to 7):
+
+```rust
+const CONFIG: yip::Config = yip::config! {
+    base_addrs: [[0x11, 0x22, 0x33, 0x44], [0xA1, 0xA2, 0xA3, 0xA4]],
+    slot_us: 350,
+    addr_base_len: 3,
+};
+```
+
 `yip::Config::default()` is the 500 us configuration. Slots shorter than
 350 us at 2 Mbit or 250 us at 4 Mbit are rejected. An nRF52 peripheral that
 needs HFCLK between radio slots (USB) adds `.set_keep_hfclk(true)`.
