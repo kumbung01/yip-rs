@@ -7,8 +7,9 @@ use embassy_nrf::{
         common::{RW, Reg, W},
         ppi::regs::Chen,
     },
-    ppi::{AnyConfigurableChannel, AnyGroup, Channel, Group},
+    ppi::{ConfigurableChannel, Group},
 };
+use core::marker::PhantomData;
 
 use crate::hardware::clock::Nrf52Clock;
 use crate::hardware::egu::{Nrf52Egu, Trigger};
@@ -39,13 +40,53 @@ struct PeripheralRoutes {
     ack_done: u32,
     ack_start: u32,
 }
-pub(crate) type PpiChannel<'d> = Peri<'d, AnyConfigurableChannel>;
-pub(crate) type PpiGroup<'d> = Peri<'d, AnyGroup>;
+/// A configurable PPI channel owned by YIP. Only its number is kept, because the
+/// routes are written through the PAC.
+pub struct PpiChannel<'d> {
+    number: u8,
+    _owner: PhantomData<&'d mut ()>,
+}
+
+impl<'d, C: ConfigurableChannel> From<Peri<'d, C>> for PpiChannel<'d> {
+    fn from(channel: Peri<'d, C>) -> Self {
+        Self {
+            number: channel.number() as u8,
+            _owner: PhantomData,
+        }
+    }
+}
+
+impl PpiChannel<'_> {
+    fn number(&self) -> usize {
+        self.number as usize
+    }
+}
+
+/// A PPI channel group owned by YIP, kept as its number like [`PpiChannel`].
+pub struct PpiGroup<'d> {
+    number: u8,
+    _owner: PhantomData<&'d mut ()>,
+}
+
+impl<'d, G: Group> From<Peri<'d, G>> for PpiGroup<'d> {
+    fn from(group: Peri<'d, G>) -> Self {
+        Self {
+            number: group.number() as u8,
+            _owner: PhantomData,
+        }
+    }
+}
+
+impl PpiGroup<'_> {
+    fn number(&self) -> usize {
+        self.number as usize
+    }
+}
 
 #[macro_export]
 macro_rules! ppi_channels {
     ($($channel:expr),+ $(,)?) => {
-        [$($channel.into()),+]
+        [$($crate::PpiChannel::from($channel)),+]
     };
 }
 
@@ -74,7 +115,7 @@ impl Nrf52Ppi {
         let mut this = Self {
             channels,
             mask,
-            group: group.into(),
+            group,
             completion_group: None,
             rx_group: None,
             completion_mask: 0,

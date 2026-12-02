@@ -3,9 +3,11 @@ use crate::hardware::{
     clock::Nrf52Clock,
     egu::{Nrf52Egu, Nrf52EguInstance},
     power::Nrf52Power,
-    ppi::{Nrf52Ppi, PpiChannel, YIP_PPI_CHANNEL_COUNT},
+    ppi::{Nrf52Ppi, PpiGroup, YIP_PPI_CHANNEL_COUNT},
     radio::Nrf52Radio,
 };
+// `ppi_channels!` names this type from the caller's crate.
+pub use crate::hardware::ppi::PpiChannel;
 use crate::register_egu;
 
 use core::marker::PhantomData;
@@ -32,13 +34,13 @@ pub struct DeviceContext<H> {
 impl<H> DeviceContext<H> {
     /// Reserve a second PPI group for one-shot central RX completion.
     pub fn with_central_completion_group<G: Group>(mut self, group: Peri<'static, G>) -> Self {
-        self.ppi.set_central_completion_group(group.into());
+        self.ppi.set_central_completion_group(PpiGroup::from(group));
         self
     }
 
     /// Reserve a third PPI group so central RX can end at an address deadline.
     pub fn with_central_rx_group<G: Group>(mut self, group: Peri<'static, G>) -> Self {
-        self.ppi.set_central_rx_group(group.into());
+        self.ppi.set_central_rx_group(PpiGroup::from(group));
         self
     }
 
@@ -72,7 +74,7 @@ impl<H> DeviceContext<H> {
             // Role init configures the radio and clock from the link `Config`.
             radio: Nrf52Radio::new(radio),
             clock: Nrf52Clock::new(rtc, timer),
-            ppi: Nrf52Ppi::new(channels, group.into()),
+            ppi: Nrf52Ppi::new(channels, PpiGroup::from(group)),
             egu,
             power: Nrf52Power,
             context,
