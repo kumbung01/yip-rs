@@ -143,8 +143,9 @@ central's own TX too, so RXREADY (channel 3) first arms channel 4 through group
 deadline share completion channel 2. A task subscribes to one channel only, so
 TIMER STOP lives on channel 4 and CLEAR on the slot-start channel 0; completion
 leaves the timer running until the next slot clears it. Replies start on the
-peripheral's hardware TXREADY, measured 79 us after central TX end with no
-jitter, 11 us before the deadline. Scan and central retain READY_START. Switching
+peripheral's hardware TXREADY. At 2 Mbit the central sees the reply's ADDRESS
+79 us after its own TX end with no jitter, 11 us before the deadline: 40 us
+ramp-up, 28 us preamble and address, 11 us chain delay. Scan and central retain READY_START. Switching
 between sync and connected mode rewires endpoints with all owned channels off.
 The added EGU hops change hardware propagation delay; board verification is
 required for synchronization timing, especially sync acquisition and automatic TXEN.
