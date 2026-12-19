@@ -1,1 +1,3 @@
 target/
+# Board firmware is kept outside this repository.
+/firmware/
