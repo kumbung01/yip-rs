@@ -204,6 +204,7 @@ dependencies = [
 [[package]]
 name = "embassy-crypto"
 version = "0.1.0"
+source = "git+https://github.com/embassy-rs/embassy?rev=e5cde5cc3ea78b3fff2714ecb2f0b92055471a15#e5cde5cc3ea78b3fff2714ecb2f0b92055471a15"
 dependencies = [
  "unitrait",
 ]
@@ -211,6 +212,7 @@ dependencies = [
 [[package]]
 name = "embassy-embedded-hal"
 version = "0.6.0"
+source = "git+https://github.com/embassy-rs/embassy?rev=e5cde5cc3ea78b3fff2714ecb2f0b92055471a15#e5cde5cc3ea78b3fff2714ecb2f0b92055471a15"
 dependencies = [
  "embassy-futures",
  "embassy-sync",
@@ -225,6 +227,7 @@ dependencies = [
 [[package]]
 name = "embassy-executor"
 version = "0.10.0"
+source = "git+https://github.com/embassy-rs/embassy?rev=e5cde5cc3ea78b3fff2714ecb2f0b92055471a15#e5cde5cc3ea78b3fff2714ecb2f0b92055471a15"
 dependencies = [
  "cordyceps",
  "cortex-m",
@@ -238,6 +241,7 @@ dependencies = [
 [[package]]
 name = "embassy-executor-macros"
 version = "0.8.0"
+source = "git+https://github.com/embassy-rs/embassy?rev=e5cde5cc3ea78b3fff2714ecb2f0b92055471a15#e5cde5cc3ea78b3fff2714ecb2f0b92055471a15"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -247,6 +251,7 @@ dependencies = [
 [[package]]
 name = "embassy-executor-timer-queue"
 version = "0.1.1"
+source = "git+https://github.com/embassy-rs/embassy?rev=e5cde5cc3ea78b3fff2714ecb2f0b92055471a15#e5cde5cc3ea78b3fff2714ecb2f0b92055471a15"
 dependencies = [
  "unitrait",
 ]
@@ -254,10 +259,12 @@ dependencies = [
 [[package]]
 name = "embassy-futures"
 version = "0.1.2"
+source = "git+https://github.com/embassy-rs/embassy?rev=e5cde5cc3ea78b3fff2714ecb2f0b92055471a15#e5cde5cc3ea78b3fff2714ecb2f0b92055471a15"
 
 [[package]]
 name = "embassy-hal-internal"
 version = "0.5.0"
+source = "git+https://github.com/embassy-rs/embassy?rev=e5cde5cc3ea78b3fff2714ecb2f0b92055471a15#e5cde5cc3ea78b3fff2714ecb2f0b92055471a15"
 dependencies = [
  "cortex-m",
  "critical-section",
@@ -266,6 +273,7 @@ dependencies = [
 [[package]]
 name = "embassy-nrf"
 version = "0.11.0"
+source = "git+https://github.com/embassy-rs/embassy?rev=e5cde5cc3ea78b3fff2714ecb2f0b92055471a15#e5cde5cc3ea78b3fff2714ecb2f0b92055471a15"
 dependencies = [
  "bitflags 2.13.2",
  "cortex-m",
@@ -296,6 +304,7 @@ dependencies = [
 [[package]]
 name = "embassy-sync"
 version = "0.8.0"
+source = "git+https://github.com/embassy-rs/embassy?rev=e5cde5cc3ea78b3fff2714ecb2f0b92055471a15#e5cde5cc3ea78b3fff2714ecb2f0b92055471a15"
 dependencies = [
  "critical-section",
  "embedded-io-async 0.7.0",
@@ -307,6 +316,7 @@ dependencies = [
 [[package]]
 name = "embassy-time"
 version = "0.5.1"
+source = "git+https://github.com/embassy-rs/embassy?rev=e5cde5cc3ea78b3fff2714ecb2f0b92055471a15#e5cde5cc3ea78b3fff2714ecb2f0b92055471a15"
 dependencies = [
  "critical-section",
  "document-features",
@@ -320,6 +330,7 @@ dependencies = [
 [[package]]
 name = "embassy-time-driver"
 version = "0.2.2"
+source = "git+https://github.com/embassy-rs/embassy?rev=e5cde5cc3ea78b3fff2714ecb2f0b92055471a15#e5cde5cc3ea78b3fff2714ecb2f0b92055471a15"
 dependencies = [
  "document-features",
 ]
@@ -327,6 +338,7 @@ dependencies = [
 [[package]]
 name = "embassy-time-queue-utils"
 version = "0.3.2"
+source = "git+https://github.com/embassy-rs/embassy?rev=e5cde5cc3ea78b3fff2714ecb2f0b92055471a15#e5cde5cc3ea78b3fff2714ecb2f0b92055471a15"
 dependencies = [
  "embassy-executor-timer-queue",
  "heapless",
@@ -335,6 +347,7 @@ dependencies = [
 [[package]]
 name = "embassy-usb-driver"
 version = "0.2.2"
+source = "git+https://github.com/embassy-rs/embassy?rev=e5cde5cc3ea78b3fff2714ecb2f0b92055471a15#e5cde5cc3ea78b3fff2714ecb2f0b92055471a15"
 dependencies = [
  "embedded-io-async 0.6.1",
  "embedded-io-async 0.7.0",
@@ -343,6 +356,7 @@ dependencies = [
 [[package]]
 name = "embassy-usb-synopsys-otg"
 version = "0.4.0"
+source = "git+https://github.com/embassy-rs/embassy?rev=e5cde5cc3ea78b3fff2714ecb2f0b92055471a15#e5cde5cc3ea78b3fff2714ecb2f0b92055471a15"
 dependencies = [
  "document-features",
  "embassy-sync",

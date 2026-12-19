@@ -120,10 +120,10 @@ Board firmware is not kept in this repository.
 
 You need the Rust targets `thumbv7em-none-eabihf` (nRF52840) and `thumbv8m.main-none-eabihf` (nRF54L), and [probe-rs](https://probe.rs).
 
-The repository does not build as cloned. Two things must be changed first.
+The library, the example and the host tests build as cloned. Two things to know:
 
-- **Embassy path**: `[patch.crates-io]` in the root `Cargo.toml` points at a local Embassy checkout (`C:/git/rust/embassy`). Clone Embassy and adjust the paths. The checkout must include the nRF54 timer frequency fix ([embassy-rs/embassy#7352](https://github.com/embassy-rs/embassy/pull/7352)). The `yip-macros` tests look for `../embassy` next to this repository.
-- **Probe**: the `--probe` values in `.cargo/config.toml` belong to my boards. Remove them or set the `PROBE_RS_PROBE` environment variable.
+- **Embassy revision**: `[patch.crates-io]` in the root `Cargo.toml` pins Embassy to the upstream commit that merged the nRF timer frequency fix ([embassy-rs/embassy#7352](https://github.com/embassy-rs/embassy/pull/7352)). `yip` uses `timer::Frequency::as_hz` from that fix, and no crates.io release includes it yet. An application that depends on `yip` needs the same patch in its own `Cargo.toml`, because Cargo reads `[patch]` only from the workspace root.
+- **Probe**: the `--probe` values in `.cargo/config.toml` belong to my boards. Remove them or set the `PROBE_RS_PROBE` environment variable before `cargo run`.
 
 The example is an nRF52840 central. `cargo run` flashes it through probe-rs.
 

@@ -77,9 +77,11 @@ opt-level = 2
 debug = 2
 
 
+# Pinned to the upstream commit that merged embassy-rs/embassy#7352. `yip` uses
+# `timer::Frequency::as_hz` from it, which no crates.io release includes yet.
 [patch.crates-io]
-embassy-nrf = { path = "C:/git/rust/embassy/embassy-nrf" }
-embassy-time = { path = "C:/git/rust/embassy/embassy-time" }
-embassy-sync = { path = "C:/git/rust/embassy/embassy-sync" }
-embassy-futures = { path = "C:/git/rust/embassy/embassy-futures" }
-embassy-executor = { path = "C:/git/rust/embassy/embassy-executor" }
+embassy-nrf = { git = "https://github.com/embassy-rs/embassy", rev = "e5cde5cc3ea78b3fff2714ecb2f0b92055471a15" }
+embassy-time = { git = "https://github.com/embassy-rs/embassy", rev = "e5cde5cc3ea78b3fff2714ecb2f0b92055471a15" }
+embassy-sync = { git = "https://github.com/embassy-rs/embassy", rev = "e5cde5cc3ea78b3fff2714ecb2f0b92055471a15" }
+embassy-futures = { git = "https://github.com/embassy-rs/embassy", rev = "e5cde5cc3ea78b3fff2714ecb2f0b92055471a15" }
+embassy-executor = { git = "https://github.com/embassy-rs/embassy", rev = "e5cde5cc3ea78b3fff2714ecb2f0b92055471a15" }

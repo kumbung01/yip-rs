@@ -52,6 +52,7 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 [[package]]
 name = "embassy-sync"
 version = "0.8.0"
+source = "git+https://github.com/embassy-rs/embassy?rev=e5cde5cc3ea78b3fff2714ecb2f0b92055471a15#e5cde5cc3ea78b3fff2714ecb2f0b92055471a15"
 dependencies = [
  "critical-section",
  "embedded-io-async",
