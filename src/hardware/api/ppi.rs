@@ -1,5 +1,8 @@
-/// Required hardware API. Every chip backend must implement all methods.
-pub(crate) trait PpiDriver {
+//! Each role has its own contract, so a backend can give the roles separate
+//! drivers that own only the resources that role needs.
+
+/// Required central hardware API. Every chip backend must implement all methods.
+pub(crate) trait CentralPpi {
     type Clock;
     type Egu;
 
@@ -7,6 +10,15 @@ pub(crate) trait PpiDriver {
     fn enable(&mut self);
     fn disable(&mut self);
     fn configure_central(&mut self, clock: &mut Self::Clock, egu: &mut Self::Egu);
+}
+
+/// Required peripheral hardware API. Every chip backend must implement all methods.
+pub(crate) trait PeripheralPpi {
+    type Clock;
+    type Egu;
+
+    fn clear(&mut self);
+    fn disable(&mut self);
     fn configure_sync(&mut self, clock: &mut Self::Clock, egu: &mut Self::Egu);
     /// Install connected RX/ACK routes after sync, leaving channels disarmed.
     fn configure_rx(&mut self, clock: &mut Self::Clock, egu: &mut Self::Egu);

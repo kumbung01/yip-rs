@@ -1,92 +1,114 @@
 use crate::hardware::context::SlotContext;
 use crate::hardware::{
-    clock::Nrf52Clock,
+    clock::{Nrf52CentralClock, Nrf52PeripheralClock},
     egu::{Nrf52Egu, Nrf52EguInstance},
     power::Nrf52Power,
-    ppi::{Nrf52Ppi, PpiGroup, YIP_PPI_CHANNEL_COUNT},
+    ppi::{Nrf52CentralPpi, Nrf52PeripheralPpi, YIP_PPI_CHANNEL_COUNT},
     radio::Nrf52Radio,
 };
-// `ppi_channels!` names this type from the caller's crate.
-pub use crate::hardware::ppi::PpiChannel;
-use crate::register_egu;
+// `ppi_channels!` and `ppi_groups!` name these types from the caller's crate.
+pub use crate::hardware::ppi::{PpiChannel, PpiGroup};
+use crate::params::Config;
+use crate::session::YipSession;
+use crate::{central, peripheral, register_egu};
 
-use core::marker::PhantomData;
 use embassy_nrf::{
     Peri,
     interrupt::typelevel::{Binding, Handler},
     peripherals::RADIO,
-    ppi::Group,
     rtc::Instance as RtcInstance,
     timer::Instance as TimerInstance,
 };
 
-/// Hardware resources with a validated interrupt binding to handler `H`.
-pub struct DeviceContext<H> {
+pub(crate) struct CentralDevice {
     pub(crate) radio: Nrf52Radio,
-    pub(crate) clock: Nrf52Clock,
-    pub(crate) ppi: Nrf52Ppi,
+    pub(crate) clock: Nrf52CentralClock,
+    pub(crate) ppi: Nrf52CentralPpi,
     pub(crate) egu: Nrf52Egu,
     pub(crate) power: Nrf52Power,
     pub(crate) context: SlotContext,
-    _handler: PhantomData<H>,
 }
 
-impl<H> DeviceContext<H> {
-    /// Reserve a second PPI group for one-shot central RX completion.
-    pub fn with_central_completion_group<G: Group>(mut self, group: Peri<'static, G>) -> Self {
-        self.ppi.set_central_completion_group(PpiGroup::from(group));
-        self
-    }
+pub(crate) struct PeripheralDevice {
+    pub(crate) radio: Nrf52Radio,
+    pub(crate) clock: Nrf52PeripheralClock,
+    pub(crate) ppi: Nrf52PeripheralPpi,
+    pub(crate) egu: Nrf52Egu,
+    pub(crate) power: Nrf52Power,
+    pub(crate) context: SlotContext,
+}
 
-    /// Reserve a third PPI group so central RX can end at an address deadline.
-    pub fn with_central_rx_group<G: Group>(mut self, group: Peri<'static, G>) -> Self {
-        self.ppi.set_central_rx_group(PpiGroup::from(group));
-        self
-    }
+/// Initialize the central with `W` links. Only values derived from `config`
+/// are kept. `seed` starts the slot numbering and the links' Sync epochs.
+pub fn init_central<const W: usize, T, E>(
+    radio: Peri<'static, RADIO>,
+    timer: Peri<'static, T>,
+    channels: [PpiChannel<'static>; YIP_PPI_CHANNEL_COUNT],
+    groups: [PpiGroup<'static>; 3],
+    egu: Peri<'static, E>,
+    _irq: impl Binding<E::Interrupt, central::YipInterruptHandler>,
+    seed: u32,
+    config: Config,
+) -> [YipSession; W]
+where
+    T: TimerInstance,
+    E: Nrf52EguInstance,
+    central::YipInterruptHandler: Handler<E::Interrupt>,
+{
+    // Sessions trigger this EGU to wake the role.
+    let egu = Nrf52Egu::new(egu);
+    register_egu(egu.regs());
 
-    pub fn new<T, R, E, G>(
-        radio: Peri<'static, RADIO>,
-        timer: Peri<'static, T>,
-        rtc: Peri<'static, R>,
-        channels: [PpiChannel<'static>; YIP_PPI_CHANNEL_COUNT],
-        group: Peri<'static, G>,
-        egu: Peri<'static, E>,
-        _irq: impl Binding<E::Interrupt, H>,
-        seed: u32,
-    ) -> Self
-    where
-        T: TimerInstance,
-        R: RtcInstance,
-        E: Nrf52EguInstance,
-        G: Group,
-        H: Handler<E::Interrupt>,
-    {
-        let context = SlotContext {
-            refslot: seed,
-            ..SlotContext::default()
-        };
-
-        // we set egu register here for triggering from session.
-        let egu = Nrf52Egu::new(egu);
-        register_egu(egu.regs());
-
-        Self {
-            // Role init configures the radio and clock from the link `Config`.
+    central::init(
+        CentralDevice {
             radio: Nrf52Radio::new(radio),
-            clock: Nrf52Clock::new(rtc, timer),
-            ppi: Nrf52Ppi::new(channels, PpiGroup::from(group)),
+            clock: Nrf52CentralClock::new(timer),
+            ppi: Nrf52CentralPpi::new(channels, groups),
             egu,
             power: Nrf52Power,
-            context,
-            _handler: PhantomData,
-        }
-    }
+            context: SlotContext {
+                refslot: seed,
+                ..SlotContext::default()
+            },
+        },
+        config,
+    )
 }
 
-impl<H> DeviceContext<H> {
-    pub fn set_pipes(&mut self, pipes: usize) {
-        debug_assert!(pipes > 0, "pipes must be bigger than 0");
+/// Initialize peripheral `id`; RTC-to-TIMER ratio calibration blocks for about
+/// 500 ms. Only values derived from `config` are kept.
+pub fn init_peripheral<T, R, E>(
+    radio: Peri<'static, RADIO>,
+    timer: Peri<'static, T>,
+    rtc: Peri<'static, R>,
+    channels: [PpiChannel<'static>; YIP_PPI_CHANNEL_COUNT],
+    groups: [PpiGroup<'static>; 1],
+    egu: Peri<'static, E>,
+    _irq: impl Binding<E::Interrupt, peripheral::YipInterruptHandler>,
+    id: u8,
+    config: Config,
+) -> YipSession
+where
+    T: TimerInstance,
+    R: RtcInstance,
+    E: Nrf52EguInstance,
+    peripheral::YipInterruptHandler: Handler<E::Interrupt>,
+{
+    // Sessions trigger this EGU to wake the role.
+    let egu = Nrf52Egu::new(egu);
+    register_egu(egu.regs());
 
-        self.context.pipes = pipes;
-    }
+    peripheral::init(
+        PeripheralDevice {
+            radio: Nrf52Radio::new(radio),
+            clock: Nrf52PeripheralClock::new(rtc, timer),
+            ppi: Nrf52PeripheralPpi::new(channels, groups),
+            egu,
+            power: Nrf52Power,
+            // A peripheral adopts the central's slot numbering on sync.
+            context: SlotContext::default(),
+        },
+        id,
+        config,
+    )
 }

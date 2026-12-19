@@ -19,8 +19,8 @@ pub(crate) mod power;
 pub(crate) mod ppi;
 pub(crate) mod radio;
 
-pub(crate) use clock::ClockDriver;
+pub(crate) use clock::{CentralClock, PeripheralClock};
 pub(crate) use egu::EguDriver;
 pub(crate) use power::PowerDriver;
-pub(crate) use ppi::PpiDriver;
+pub(crate) use ppi::{CentralPpi, PeripheralPpi};
 pub(crate) use radio::RadioDriver;

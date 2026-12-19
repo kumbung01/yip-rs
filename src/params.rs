@@ -60,7 +60,7 @@ impl RadioBitrate {
     }
 }
 
-/// Link settings passed to `central::init` and `peripheral::init`.
+/// Link settings passed to `init_central` and `init_peripheral`.
 ///
 /// Start from [`Config::new`] (or `Config::default()`) and chain `set_*`
 /// calls. Everything is `const`, so one `const` value can be shared by the
@@ -320,7 +320,7 @@ pub(crate) struct ClockParams {
 }
 
 impl ClockParams {
-    /// Used until `ClockDriver::configure` runs.
+    /// Used until the clock driver's `configure` runs.
     pub(crate) const DEFAULT: Self = Self::derive(&Config::new());
 
     pub(crate) const fn derive(config: &Config) -> Self {

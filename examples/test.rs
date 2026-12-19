@@ -6,7 +6,6 @@ use embassy_futures::select::{Either, select};
 use embassy_nrf::bind_interrupts;
 use embassy_nrf::gpio::{Input, Pull};
 use embassy_sync::channel::Channel;
-use yip::DeviceContext;
 use yip::YipSession;
 
 use yip::ppi_channels;
@@ -41,22 +40,18 @@ async fn main(spawner: Spawner) {
         }
     );
 
-    let device = DeviceContext::new(
+    let sessions = yip::init_central::<LINKS, _, _>(
         p.RADIO,
         p.TIMER2,
-        p.RTC2,
         ppi_channels![
             p.PPI_CH0, p.PPI_CH1, p.PPI_CH2, p.PPI_CH3, p.PPI_CH4, p.PPI_CH5, p.PPI_CH6, p.PPI_CH7, p.PPI_CH8, p.PPI_CH9, p.PPI_CH10, p.PPI_CH11,
         ],
-        p.PPI_GROUP0,
+        yip::ppi_groups![p.PPI_GROUP0, p.PPI_GROUP1, p.PPI_GROUP2],
         p.EGU2,
         Irqs,
         seed,
-    )
-    .with_central_completion_group(p.PPI_GROUP1)
-    .with_central_rx_group(p.PPI_GROUP2);
-
-    let sessions = yip::central::init::<LINKS>(device, yip::Config::default());
+        yip::Config::default(),
+    );
     yip::central::start();
 
     let b1 = Input::new(p.P0_11, Pull::Up);

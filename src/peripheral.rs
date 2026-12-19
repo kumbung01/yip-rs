@@ -1,4 +1,4 @@
-use crate::hardware::api::{ClockDriver, EguDriver, PowerDriver, PpiDriver, RadioDriver};
+use crate::hardware::api::{EguDriver, PeripheralClock, PeripheralPpi, PowerDriver, RadioDriver};
 #[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
 use crate::hardware::api::clock::LatencyPoint;
 use core::cell::RefCell;
@@ -6,7 +6,7 @@ use embassy_nrf::interrupt::{self, InterruptExt};
 use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex};
 
 use crate::hardware::clock::Timing;
-use crate::hardware::device::DeviceContext;
+use crate::hardware::device::PeripheralDevice;
 use crate::hardware::egu::Trigger::{Start, TimeslotEnd};
 use crate::hardware::impl_yip_egu_handlers;
 use crate::session::YipSession;
@@ -138,7 +138,7 @@ pub struct YipPeripheral {
     state: PeripheralState,
     slot: Slot,
     rxbuf: PacketBuffer,
-    device: DeviceContext<YipInterruptHandler>,
+    device: PeripheralDevice,
     params: PeripheralParams,
     id: u8,
 }
@@ -175,13 +175,7 @@ pub fn stop() {
     });
 }
 
-/// Initialize the link; RTC/GRTC-to-TIMER ratio calibration blocks for about 500 ms.
-/// Only values derived from `config` are kept.
-pub fn init(
-    mut device: DeviceContext<YipInterruptHandler>,
-    id: u8,
-    config: Config,
-) -> YipSession {
+pub(crate) fn init(mut device: PeripheralDevice, id: u8, config: Config) -> YipSession {
     #[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
     unsafe {
         let mut core = cortex_m::Peripherals::steal();
@@ -233,7 +227,7 @@ impl YipPeripheral {
             self.slot.link.state,
             self.timing.slot_now
         );
-        let DeviceContext {
+        let PeripheralDevice {
             radio,
             clock,
             ppi,
@@ -258,7 +252,7 @@ impl YipPeripheral {
     }
 
     pub(crate) fn setup(&mut self) {
-        let DeviceContext { radio, .. } = &mut self.device;
+        let PeripheralDevice { radio, .. } = &mut self.device;
 
         radio.set_rxaddress(self.id);
         radio.set_txaddress(self.id);
@@ -308,7 +302,7 @@ impl YipPeripheral {
 
 impl YipPeripheral {
     pub(crate) fn new(
-        device: DeviceContext<YipInterruptHandler>,
+        device: PeripheralDevice,
         id: u8,
         params: PeripheralParams,
     ) -> Self {
@@ -347,7 +341,7 @@ impl YipPeripheral {
 
     fn sync_start(&mut self) {
         self.idle_heartbeats = 0;
-        let DeviceContext {
+        let PeripheralDevice {
             radio,
             clock,
             ppi,
@@ -374,7 +368,7 @@ impl YipPeripheral {
     }
 
     fn sync_disabled(&mut self) {
-        let DeviceContext {
+        let PeripheralDevice {
             radio,
             clock,
             ppi,
@@ -479,7 +473,7 @@ impl YipPeripheral {
             return;
         }
 
-        let DeviceContext {
+        let PeripheralDevice {
             clock, ppi, egu, ..
         } = &mut self.device;
 
@@ -495,7 +489,7 @@ impl YipPeripheral {
     }
 
     fn prepare_next_rx(&mut self) {
-        let DeviceContext {
+        let PeripheralDevice {
             radio,
             clock,
             ppi,
@@ -542,7 +536,7 @@ impl YipPeripheral {
     fn disabled_rx(&mut self) {
         #[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
         let ack_started = cortex_m::peripheral::DWT::cycle_count();
-        let DeviceContext {
+        let PeripheralDevice {
             radio,
             clock,
             ppi,

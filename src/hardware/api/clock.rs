@@ -1,10 +1,8 @@
 use crate::config::UpdateResult;
 use crate::params::ClockParams;
 
-/// Required hardware API. Every chip backend must implement all methods.
-pub(crate) trait ClockDriver {
-    type Timing;
-
+/// Required central hardware API. Every chip backend must implement all methods.
+pub(crate) trait CentralClock {
     /// Replace the timing values derived from the link configuration.
     fn configure(&mut self, params: ClockParams);
 
@@ -12,6 +10,14 @@ pub(crate) trait ClockDriver {
     fn stop_central(&mut self);
     fn set_next_slot_central(&mut self) -> u32;
     fn set_timeout_central(&mut self, bytes: usize) -> u32;
+}
+
+/// Required peripheral hardware API. Every chip backend must implement all methods.
+pub(crate) trait PeripheralClock {
+    type Timing;
+
+    /// Replace the timing values derived from the link configuration.
+    fn configure(&mut self, params: ClockParams);
 
     /// Request HFCLK without blocking.
     fn start_hfclk(&mut self);

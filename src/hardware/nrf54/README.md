@@ -9,7 +9,7 @@ valid connected packet updates its anchor from the current GRTC compare edge
 plus the ratio-corrected capture, after subtracting the radio address delay.
 There is no drift accumulator or heartbeat-only update condition.
 
-Both calibration and runtime use the 1 MHz TIMER. `peripheral::init()` waits for
+Both calibration and runtime use the 1 MHz TIMER. `init_peripheral()` waits for
 HFXO to be tuned, allows 50 ms to settle, then synchronously captures a 500 ms
 GRTC interval before installing the radio routes. It reuses the owned GRTC CC
 and DPPI/PPIB route for two TIMER captures at fixed absolute compare times.
@@ -73,8 +73,8 @@ implements them as no-ops, so `peripheral.rs` has no chip-specific code.
 - Eleven RADIO DPPI channels, one PERI channel and one PPIB21 -> PPIB11 bridge pair.
 - Four RADIO groups: RX, RX error, RX completion and ACK start.
 
-`DeviceContext::new` takes eleven RADIO channel tokens and four group tokens.
-Central uses channels 0..4 and groups 0..2, with the remaining owned channels disabled.
+`init_peripheral` takes eleven RADIO channel tokens and four group tokens.
+`init_central` takes five RADIO channel tokens and three group tokens.
 Stopping disarms only the owned GRTC compare, never the shared counter or CC11.
 
 ## Fixed connected RX / ACK routes
@@ -173,13 +173,11 @@ From the repository root:
 
 ```powershell
 cargo test --manifest-path yip-macros/Cargo.toml --test grtc_ratio --target x86_64-pc-windows-msvc
-cargo build --manifest-path firmware/central/Cargo.toml --example nrf54_peripheral --release --target thumbv8m.main-none-eabihf
 ```
 
 The tests cover conversion error across all accepted calibration values,
 microsecond conversion in both directions, capture anchoring without adding
 the old phase twice, and timestamps beyond 32 bits up to the GRTC limit.
-The example links a complete peripheral, including EGU10 interrupt handling.
 
 Board verification is still required: scan acquisition against an nRF52 central,
 multi-fragment RX / ACK, per-packet synchronization, CRC-error and timeout paths, and

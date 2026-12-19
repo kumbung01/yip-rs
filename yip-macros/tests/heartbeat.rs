@@ -82,7 +82,7 @@ mod central {
             CHANNELS.link_ep(0).clear();
             while crate::take_event(&CHANNELS.session_ep(0)).is_some() {}
             let mut peer = Box::new(Self::new(
-                DeviceContext::default(),
+                CentralDevice::default(),
                 2,
                 CentralParams::derive(&Config::new()),
             ));
@@ -143,7 +143,7 @@ mod peripheral {
             CHANNELS.link_ep(0).clear();
             while crate::take_event(&CHANNELS.session_ep(0)).is_some() {}
             let mut peer = Box::new(Self::new(
-                DeviceContext::default(),
+                PeripheralDevice::default(),
                 0,
                 PeripheralParams::derive(&Config::new()),
             ));

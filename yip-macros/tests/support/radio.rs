@@ -8,7 +8,9 @@ mod context;
 
 use crate::params::{ClockParams, RadioParams};
 use crate::{config::UpdateResult, interrupt::Interrupt, pac::radio::vals::Txpower};
-use api::{ClockDriver, EguDriver, PowerDriver, PpiDriver, RadioDriver};
+use api::{
+    CentralClock, CentralPpi, EguDriver, PeripheralClock, PeripheralPpi, PowerDriver, RadioDriver,
+};
 
 macro_rules! impl_yip_egu_handlers {
     () => {};
@@ -30,33 +32,26 @@ pub mod radio {
     pub(crate) const TX_POWER: &[Txpower] = &[Txpower];
     pub(crate) const TX_POWER_INITIAL_INDEX: usize = 0;
 }
+// Mirrors the backends: each role owns its own clock and PPI driver.
 pub mod device {
-    pub struct DeviceContext<H> {
+    #[derive(Default)]
+    pub(crate) struct CentralDevice {
         pub(crate) radio: super::Radio,
-        pub(crate) clock: super::Clock,
-        pub(crate) ppi: super::Ppi,
+        pub(crate) clock: super::HostCentralClock,
+        pub(crate) ppi: super::HostCentralPpi,
         pub(crate) egu: super::Egu,
         pub(crate) power: super::Power,
         pub(crate) context: super::context::SlotContext,
-        handler: core::marker::PhantomData<H>,
     }
-    impl<H> Default for DeviceContext<H> {
-        fn default() -> Self {
-            Self {
-                radio: Default::default(),
-                clock: Default::default(),
-                ppi: super::Ppi,
-                egu: super::Egu,
-                power: super::Power,
-                context: Default::default(),
-                handler: core::marker::PhantomData,
-            }
-        }
-    }
-    impl<H> DeviceContext<H> {
-        pub fn set_pipes(&mut self, pipes: usize) {
-            self.context.pipes = pipes;
-        }
+
+    #[derive(Default)]
+    pub(crate) struct PeripheralDevice {
+        pub(crate) radio: super::Radio,
+        pub(crate) clock: super::HostPeripheralClock,
+        pub(crate) ppi: super::HostPeripheralPpi,
+        pub(crate) egu: super::Egu,
+        pub(crate) power: super::Power,
+        pub(crate) context: super::context::SlotContext,
     }
 }
 
@@ -120,13 +115,8 @@ impl RadioDriver for Radio {
 }
 
 #[derive(Default)]
-pub(crate) struct Clock {
-    pub hf_stops: usize,
-    /// Simulates an expired sync anchor: scheduling the next RX fails.
-    pub fail_schedule: bool,
-}
-impl ClockDriver for Clock {
-    type Timing = clock::Timing;
+pub(crate) struct HostCentralClock;
+impl CentralClock for HostCentralClock {
     fn configure(&mut self, _: ClockParams) {}
     fn start_central(&mut self) {}
     fn stop_central(&mut self) {}
@@ -136,6 +126,17 @@ impl ClockDriver for Clock {
     fn set_timeout_central(&mut self, _: usize) -> u32 {
         300
     }
+}
+
+#[derive(Default)]
+pub(crate) struct HostPeripheralClock {
+    pub hf_stops: usize,
+    /// Simulates an expired sync anchor: scheduling the next RX fails.
+    pub fail_schedule: bool,
+}
+impl PeripheralClock for HostPeripheralClock {
+    type Timing = clock::Timing;
+    fn configure(&mut self, _: ClockParams) {}
     fn start_hfclk(&mut self) {}
     fn calibrate_hfclk(&mut self) {}
     fn stop_hfclk(&mut self) {
@@ -156,6 +157,7 @@ impl ClockDriver for Clock {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct Egu;
 impl EguDriver for Egu {
     type Registers = ();
@@ -172,22 +174,33 @@ impl EguDriver for Egu {
     fn trigger_regs(_: &(), _: egu::Trigger) {}
 }
 
-pub(crate) struct Ppi;
-impl PpiDriver for Ppi {
-    type Clock = Clock;
+#[derive(Default)]
+pub(crate) struct HostCentralPpi;
+impl CentralPpi for HostCentralPpi {
+    type Clock = HostCentralClock;
     type Egu = Egu;
     fn clear(&mut self) {}
     fn enable(&mut self) {}
     fn disable(&mut self) {}
-    fn configure_central(&mut self, _: &mut Clock, _: &mut Egu) {}
-    fn configure_sync(&mut self, _: &mut Clock, _: &mut Egu) {}
-    fn configure_rx(&mut self, _: &mut Clock, _: &mut Egu) {}
-    fn configure_peripheral_hb_wait(&mut self, _: &mut Clock, _: &mut Egu) {}
-    fn configure_peripheral_next_rx(&mut self, _: &mut Clock, _: &mut Egu) {}
-    fn configure_peripheral_tx_ack(&mut self, _: &mut Egu) {}
-    fn calibrate_clock_ratio(&mut self, _: &mut Clock) {}
+    fn configure_central(&mut self, _: &mut HostCentralClock, _: &mut Egu) {}
 }
 
+#[derive(Default)]
+pub(crate) struct HostPeripheralPpi;
+impl PeripheralPpi for HostPeripheralPpi {
+    type Clock = HostPeripheralClock;
+    type Egu = Egu;
+    fn clear(&mut self) {}
+    fn disable(&mut self) {}
+    fn configure_sync(&mut self, _: &mut HostPeripheralClock, _: &mut Egu) {}
+    fn configure_rx(&mut self, _: &mut HostPeripheralClock, _: &mut Egu) {}
+    fn configure_peripheral_hb_wait(&mut self, _: &mut HostPeripheralClock, _: &mut Egu) {}
+    fn configure_peripheral_next_rx(&mut self, _: &mut HostPeripheralClock, _: &mut Egu) {}
+    fn configure_peripheral_tx_ack(&mut self, _: &mut Egu) {}
+    fn calibrate_clock_ratio(&mut self, _: &mut HostPeripheralClock) {}
+}
+
+#[derive(Default)]
 pub(crate) struct Power;
 impl PowerDriver for Power {
     fn start_central(&mut self) {}

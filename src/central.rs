@@ -1,4 +1,4 @@
-use crate::hardware::api::{ClockDriver, EguDriver, PowerDriver, PpiDriver, RadioDriver};
+use crate::hardware::api::{CentralClock, CentralPpi, EguDriver, PowerDriver, RadioDriver};
 use core::cell::RefCell;
 use embassy_nrf::interrupt::{self, InterruptExt};
 use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex};
@@ -11,7 +11,7 @@ use crate::pdu::PacketKind;
 use crate::pdu::PacketType::*;
 
 use crate::config::*;
-use crate::hardware::device::DeviceContext;
+use crate::hardware::device::CentralDevice;
 use crate::hardware::egu::Trigger;
 use crate::hardware::impl_yip_egu_handlers;
 use crate::hop::get_channel;
@@ -56,12 +56,7 @@ impl Slot {
     }
 }
 
-/// Initialize the central with `W` links. Only values derived from `config`
-/// are kept.
-pub fn init<const W: usize>(
-    mut device: DeviceContext<YipInterruptHandler>,
-    config: Config,
-) -> [YipSession; W] {
+pub(crate) fn init<const W: usize>(mut device: CentralDevice, config: Config) -> [YipSession; W] {
     device.radio.init(&RadioParams::derive(&config));
     device.clock.configure(ClockParams::derive(&config));
     let irq = device.egu.irq();
@@ -102,7 +97,7 @@ pub struct YipCentral {
     state: CentralState,
     turn: usize,
     slots: [Slot; YIP_MAX_LINK_COUNT],
-    device: DeviceContext<YipInterruptHandler>,
+    device: CentralDevice,
     params: CentralParams,
     // First slot, last slot, and count of ID 0 polls with no received address.
     #[cfg(all(feature = "ack-diagnostics", feature = "nrf52840"))]
@@ -140,7 +135,7 @@ impl YipCentral {
     }
 
     pub(crate) fn stop(&mut self) {
-        let DeviceContext {
+        let CentralDevice {
             radio,
             clock,
             ppi,
@@ -170,7 +165,7 @@ impl YipCentral {
     }
 
     pub fn setup(&mut self) {
-        let DeviceContext {
+        let CentralDevice {
             clock,
             ppi,
             egu,
@@ -198,11 +193,11 @@ impl YipCentral {
 
 impl YipCentral {
     pub(crate) fn new(
-        device: DeviceContext<YipInterruptHandler>,
+        device: CentralDevice,
         pipes: usize,
         params: CentralParams,
     ) -> Self {
-        debug_assert!(pipes <= YIP_MAX_LINK_COUNT);
+        debug_assert!((1..=YIP_MAX_LINK_COUNT).contains(&pipes));
 
         let seed = device.context.refslot;
         let mut central = Self {
@@ -223,13 +218,13 @@ impl YipCentral {
             }),
         };
 
-        central.device.set_pipes(pipes);
+        central.device.context.pipes = pipes;
 
         central
     }
 
     fn prepare_tx(&mut self) {
-        let DeviceContext {
+        let CentralDevice {
             radio,
             clock,
             ppi,
@@ -338,7 +333,7 @@ impl YipCentral {
     }
 
     fn timeslot_end(&mut self) {
-        let DeviceContext {
+        let CentralDevice {
             radio,
             clock: _clock,
             context: ctx,
