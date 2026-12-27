@@ -4,7 +4,7 @@ A 2.4 GHz TDMA link layer with per-slot frequency hopping for nRF52840 and nRF54
 
 ## Background
 
-YIP was built for the link between the two halves of a split keyboard and its dongle. When both halves transmitted at the same time their packets collided, and during frequency hopping clock drift broke the connection. In YIP a central divides time into slots and polls the peripherals in turn, and each peripheral follows the central's slot clock.
+YIP was built for the link between the two halves of a split keyboard and its dongle. When both halves transmitted at the same time their packets collided, and a Bluetooth LE connection was too slow for this link: its connection interval cannot go below 7.5 ms without the shorter intervals added in Bluetooth Core 6.2. In YIP a central divides time into slots and polls the peripherals in turn, so transmissions cannot collide, and with two links each peripheral is polled every 1 ms. Both ends then know the slot number, which made per-slot frequency hopping a natural addition. Each peripheral follows the central's slot clock.
 
 The first implementation of this protocol was written in C on Zephyr ([`v3.1-branch-tdma-fhss` in my sdk-nrf fork](https://github.com/kumbung01/sdk-nrf/tree/v3.1-branch-tdma-fhss/subsys/esb)). This repository is the Rust rewrite.
 
