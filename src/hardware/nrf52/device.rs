@@ -3,11 +3,14 @@ use crate::hardware::{
     clock::{Nrf52CentralClock, Nrf52PeripheralClock},
     egu::{Nrf52Egu, Nrf52EguInstance},
     power::Nrf52Power,
-    ppi::{Nrf52CentralPpi, Nrf52PeripheralPpi, YIP_PPI_CHANNEL_COUNT},
+    ppi::{
+        CENTRAL_PPI_CHANNEL_COUNT, Nrf52CentralPpi, Nrf52PeripheralPpi,
+        PERIPHERAL_PPI_CHANNEL_COUNT,
+    },
     radio::Nrf52Radio,
 };
 // `ppi_channels!` and `ppi_groups!` name these types from the caller's crate.
-pub use crate::hardware::ppi::{PpiChannel, PpiGroup};
+pub use crate::hardware::ppi::{CentralFixedPpi, PeripheralFixedPpi, PpiChannel, PpiGroup};
 use crate::params::Config;
 use crate::session::YipSession;
 use crate::{central, peripheral, register_egu};
@@ -15,9 +18,7 @@ use crate::{central, peripheral, register_egu};
 use embassy_nrf::{
     Peri,
     interrupt::typelevel::{Binding, Handler},
-    peripherals::RADIO,
-    rtc::Instance as RtcInstance,
-    timer::Instance as TimerInstance,
+    peripherals::{RADIO, RTC0, TIMER0},
 };
 
 pub(crate) struct CentralDevice {
@@ -40,10 +41,15 @@ pub(crate) struct PeripheralDevice {
 
 /// Initialize the central with `W` links. Only values derived from `config`
 /// are kept. `seed` starts the slot numbering and the links' Sync epochs.
-pub fn init_central<const W: usize, T, E>(
+///
+/// The timer is TIMER0 because the pre-programmed PPI channels in `fixed` are
+/// wired to it. `channels` takes seven configurable channels, eight with the
+/// `ack-diagnostics` feature.
+pub fn init_central<const W: usize, E>(
     radio: Peri<'static, RADIO>,
-    timer: Peri<'static, T>,
-    channels: [PpiChannel<'static>; YIP_PPI_CHANNEL_COUNT],
+    timer: Peri<'static, TIMER0>,
+    channels: [PpiChannel<'static>; CENTRAL_PPI_CHANNEL_COUNT],
+    fixed: CentralFixedPpi,
     groups: [PpiGroup<'static>; 3],
     egu: Peri<'static, E>,
     _irq: impl Binding<E::Interrupt, central::YipInterruptHandler>,
@@ -51,7 +57,6 @@ pub fn init_central<const W: usize, T, E>(
     config: Config,
 ) -> [YipSession; W]
 where
-    T: TimerInstance,
     E: Nrf52EguInstance,
     central::YipInterruptHandler: Handler<E::Interrupt>,
 {
@@ -63,7 +68,7 @@ where
         CentralDevice {
             radio: Nrf52Radio::new(radio),
             clock: Nrf52CentralClock::new(timer),
-            ppi: Nrf52CentralPpi::new(channels, groups),
+            ppi: Nrf52CentralPpi::new(channels, fixed, groups),
             egu,
             power: Nrf52Power,
             context: SlotContext {
@@ -77,11 +82,16 @@ where
 
 /// Initialize peripheral `id`; RTC-to-TIMER ratio calibration blocks for about
 /// 500 ms. Only values derived from `config` are kept.
-pub fn init_peripheral<T, R, E>(
+///
+/// The timer and RTC are TIMER0 and RTC0 because the pre-programmed PPI
+/// channels in `fixed` are wired to them. `channels` takes six configurable
+/// channels.
+pub fn init_peripheral<E>(
     radio: Peri<'static, RADIO>,
-    timer: Peri<'static, T>,
-    rtc: Peri<'static, R>,
-    channels: [PpiChannel<'static>; YIP_PPI_CHANNEL_COUNT],
+    timer: Peri<'static, TIMER0>,
+    rtc: Peri<'static, RTC0>,
+    channels: [PpiChannel<'static>; PERIPHERAL_PPI_CHANNEL_COUNT],
+    fixed: PeripheralFixedPpi,
     groups: [PpiGroup<'static>; 1],
     egu: Peri<'static, E>,
     _irq: impl Binding<E::Interrupt, peripheral::YipInterruptHandler>,
@@ -89,8 +99,6 @@ pub fn init_peripheral<T, R, E>(
     config: Config,
 ) -> YipSession
 where
-    T: TimerInstance,
-    R: RtcInstance,
     E: Nrf52EguInstance,
     peripheral::YipInterruptHandler: Handler<E::Interrupt>,
 {
@@ -102,7 +110,7 @@ where
         PeripheralDevice {
             radio: Nrf52Radio::new(radio),
             clock: Nrf52PeripheralClock::new(rtc, timer),
-            ppi: Nrf52PeripheralPpi::new(channels, groups),
+            ppi: Nrf52PeripheralPpi::new(channels, fixed, groups),
             egu,
             power: Nrf52Power,
             // A peripheral adopts the central's slot numbering on sync.

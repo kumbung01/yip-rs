@@ -1,27 +1,42 @@
 use embassy_nrf::pac;
 
-use super::{Channels, PpiChannel, PpiGroup, YIP_PPI_CHANNEL_COUNT};
+use super::{
+    Channels, FIXED_RTC_COMPARE0_TIMER_START, FIXED_TIMER_COMPARE0_RXEN,
+    FIXED_TIMER_COMPARE1_DISABLE, PERIPHERAL_PPI_CHANNEL_COUNT, PeripheralFixedPpi, PpiChannel,
+    PpiGroup,
+};
 use crate::hardware::api::{PeripheralClock, PeripheralPpi};
 use crate::hardware::clock::Nrf52PeripheralClock;
 use crate::hardware::egu::{Nrf52Egu, Trigger};
 
-// Connected peripheral routes. `configure_rx` installs them once after sync;
-// each phase then only writes the group membership and the channel enable mask.
-const HB_WAKE: usize = 0;
-const RX_START: usize = 1;
-const RX_ENABLE: usize = 2;
-const RX_ADDRESS: usize = 3;
-const RX_TIMEOUT: usize = 4;
-const RX_CRCERROR: usize = 5;
-const RX_CRCOK: usize = 6;
-const RX_COMPLETE: usize = 7;
-const ACK_TXEN: usize = 8;
-const ACK_DONE: usize = 9;
-const ACK_READY: usize = 10;
-const ACK_FALLBACK: usize = 11;
+// Connected peripheral routes. The RX window start and RXEN use the
+// pre-programmed channels 31 and 21. `configure_rx` installs the RX routes
+// once after sync. The other phases borrow channels 1..=3, picked so that a
+// phase change keeps each fork and rewrites as few endpoints as possible:
+//
+// | channel | RX window                        | ACK                       | HB wait        |
+// | 1       | comp1 -> egu(end), group.dis     | txready -> start, same    |                |
+// | 2       | crcerror -> egu(end), group.dis  | egu(ack) -> start, same   |                |
+// | 3       | crcok -> egu(end)                | disabled -> egu(end)      | rtc -> egu(start) |
+const RX_ADDRESS: usize = 0;
+const RX_TIMEOUT: usize = 1;
+const RX_CRCERROR: usize = 2;
+const RX_CRCOK: usize = 3;
+const RX_COMPLETE: usize = 4;
+const ACK_TXEN: usize = 5;
+
+const ACK_READY: usize = RX_TIMEOUT;
+const ACK_FALLBACK: usize = RX_CRCERROR;
+// ACK always follows an RX window, so the task is already egu(end).
+const ACK_DONE: usize = RX_CRCOK;
+
+const HB_WAKE: usize = RX_CRCOK;
+
+// Sync and calibration run before any connected route exists.
+const SYNC_ADDRESS: usize = 0;
+const SYNC_DONE: usize = 1;
 
 /// PPI channel masks for the connected peripheral phases.
-#[derive(Default)]
 struct PeripheralRoutes {
     hb_wake: u32,
     rx: u32,
@@ -31,20 +46,47 @@ struct PeripheralRoutes {
 }
 
 pub(crate) struct Nrf52PeripheralPpi {
-    channels: Channels,
+    channels: Channels<PERIPHERAL_PPI_CHANNEL_COUNT>,
     group: PpiGroup<'static>,
     routes: PeripheralRoutes,
 }
 
 impl Nrf52PeripheralPpi {
     pub(crate) fn new(
-        channels: [PpiChannel<'static>; YIP_PPI_CHANNEL_COUNT],
+        channels: [PpiChannel<'static>; PERIPHERAL_PPI_CHANNEL_COUNT],
+        _fixed: PeripheralFixedPpi,
         [group]: [PpiGroup<'static>; 1],
     ) -> Self {
+        let channels = Channels::new(
+            channels,
+            &[
+                FIXED_TIMER_COMPARE0_RXEN,
+                FIXED_TIMER_COMPARE1_DISABLE,
+                FIXED_RTC_COMPARE0_TIMER_START,
+            ],
+        );
+        let rx_start = 1u32 << FIXED_RTC_COMPARE0_TIMER_START;
+        let rx_enable = 1u32 << FIXED_TIMER_COMPARE0_RXEN;
+        let routes = PeripheralRoutes {
+            hb_wake: channels.mask(&[HB_WAKE]),
+            rx: rx_start
+                | rx_enable
+                | channels.mask(&[
+                    RX_ADDRESS,
+                    RX_TIMEOUT,
+                    RX_CRCERROR,
+                    RX_CRCOK,
+                    RX_COMPLETE,
+                    ACK_TXEN,
+                ]),
+            rx_group: rx_enable | channels.mask(&[RX_ADDRESS, RX_TIMEOUT, ACK_TXEN]),
+            ack_done: channels.mask(&[ACK_DONE]),
+            ack_start: channels.mask(&[ACK_READY, ACK_FALLBACK]),
+        };
         let mut this = Self {
-            channels: Channels::new(channels),
+            channels,
             group,
-            routes: PeripheralRoutes::default(),
+            routes,
         };
         this.clear_all();
         this
@@ -82,26 +124,33 @@ impl PeripheralPpi for Nrf52PeripheralPpi {
     fn configure_sync(&mut self, _clock: &mut Nrf52PeripheralClock, _egu: &mut Nrf52Egu) {
         let radio = pac::RADIO;
         let timer = _clock.timer.regs();
-        let rtc = _clock.rtc.regs();
         let egu = _egu.regs();
 
         self.clear();
 
-        // rtc.comp0 -> timer.en
-        let mut channels = self.channels.connect(0, rtc.events_compare(0), timer.tasks_start(), None);
+        // Fixed 31: rtc.comp0 -> timer.start. A resync must drop the group
+        // enable that `configure_rx` forks from it.
+        let mut channels = self
+            .channels
+            .fork_fixed(FIXED_RTC_COMPARE0_TIMER_START, None);
 
-        // timer.comp0 -> radio.rxen
-        channels |= self.channels.connect(1, timer.events_compare(0), radio.tasks_rxen(), None);
+        // Fixed 21: timer.comp0 -> radio.rxen
+        channels |= self.channels.fork_fixed(FIXED_TIMER_COMPARE0_RXEN, None);
 
-        // radio.addr -> timer.cap2,
-        channels |= self.channels.connect(2, radio.events_address(), timer.tasks_capture(2), None);
+        // Fixed 22: timer.comp1 -> radio.disable
+        channels |= self.channels.fork_fixed(FIXED_TIMER_COMPARE1_DISABLE, None);
 
-        // timer.comp1 || radio.end(short) -> radio.dis
-        channels |= self.channels.connect(3, timer.events_compare(1), radio.tasks_disable(), None);
+        // radio.addr -> timer.cap2
+        channels |= self.channels.connect(
+            SYNC_ADDRESS,
+            radio.events_address(),
+            timer.tasks_capture(2),
+            None,
+        );
 
         // radio.disabled -> egu.trig(TimeslotEnd), timer.shutdown
         channels |= self.channels.connect(
-            4,
+            SYNC_DONE,
             radio.events_disabled(),
             egu.tasks_trigger(Trigger::TimeslotEnd.number()),
             Some(timer.tasks_shutdown()),
@@ -114,15 +163,13 @@ impl PeripheralPpi for Nrf52PeripheralPpi {
         let ppi = pac::PPI;
         let radio = pac::RADIO;
         let timer = clock.timer.regs();
-        let rtc = clock.rtc.regs();
         let egu = egu.regs();
 
         let timeslot_end = Trigger::TimeslotEnd.number();
         let group_num = self.group.number();
-        let group_enable = ppi.tasks_chg(group_num).en();
         let group_disable = ppi.tasks_chg(group_num).dis();
 
-        // Sync reuses the low channels, so install every connected route here.
+        // Sync reuses the low channels, so install every RX route here.
         self.clear();
 
         // RX starts automatically; ACK TX waits in TXIDLE until its buffer
@@ -133,22 +180,14 @@ impl PeripheralPpi for Nrf52PeripheralPpi {
             w.set_rxready_start(true);
         });
 
-        // Heartbeat wait: rtc.comp0 -> egu.trigger(start)
-        self.channels.connect(
-            HB_WAKE,
-            rtc.events_compare(0),
-            egu.tasks_trigger(Trigger::Start.number()),
-            None,
+        // Fixed 31, RX window: rtc.comp0 -> (timer.start, group.en)
+        self.channels.fork_fixed(
+            FIXED_RTC_COMPARE0_TIMER_START,
+            Some(ppi.tasks_chg(group_num).en()),
         );
+        // Fixed 21: timer.comp0 -> radio.rxen
+        self.channels.fork_fixed(FIXED_TIMER_COMPARE0_RXEN, None);
 
-        // RX window: rtc.comp0 -> (timer.start, group.en)
-        self.channels.connect(
-            RX_START,
-            rtc.events_compare(0),
-            timer.tasks_start(),
-            Some(group_enable),
-        );
-        self.channels.connect(RX_ENABLE, timer.events_compare(0), radio.tasks_rxen(), None);
         // radio.address -> (timer.cap2, timer.stop): a matched address disarms
         // the CC1 address deadline. Capture and stop see the same count.
         self.channels.connect(
@@ -193,54 +232,43 @@ impl PeripheralPpi for Nrf52PeripheralPpi {
             radio.tasks_txen(),
             Some(group_disable),
         );
-
-        // ACK: radio.disabled -> egu.trigger(timeslot_end)
-        self.channels.connect(
-            ACK_DONE,
-            radio.events_disabled(),
-            egu.tasks_trigger(timeslot_end),
-            None,
-        );
-
-        // One-shot START from READY or the software fallback.
-        self.channels.connect(
-            ACK_READY,
-            radio.events_txready(),
-            radio.tasks_start(),
-            Some(group_disable),
-        );
-        self.channels.connect(
-            ACK_FALLBACK,
-            egu.events_triggered(Trigger::AckStart.number()),
-            radio.tasks_start(),
-            Some(group_disable),
-        );
-
-        self.routes = PeripheralRoutes {
-            hb_wake: self.channels.mask(&[HB_WAKE]),
-            rx: self.channels.mask(&[
-                RX_START,
-                RX_ENABLE,
-                RX_ADDRESS,
-                RX_TIMEOUT,
-                RX_CRCERROR,
-                RX_CRCOK,
-                RX_COMPLETE,
-                ACK_TXEN,
-            ]),
-            rx_group: self.channels.mask(&[RX_ENABLE, RX_ADDRESS, RX_TIMEOUT, ACK_TXEN]),
-            ack_done: self.channels.mask(&[ACK_DONE]),
-            ack_start: self.channels.mask(&[ACK_READY, ACK_FALLBACK]),
-        };
     }
 
-    fn configure_peripheral_hb_wait(&mut self, _clock: &mut Nrf52PeripheralClock, _egu: &mut Nrf52Egu) {
+    fn configure_peripheral_hb_wait(
+        &mut self,
+        clock: &mut Nrf52PeripheralClock,
+        egu: &mut Nrf52Egu,
+    ) {
         self.disable();
+
+        // Heartbeat wait: rtc.comp0 -> egu.trigger(start)
+        self.channels.reroute(
+            HB_WAKE,
+            clock.rtc.regs().events_compare(0),
+            egu.regs().tasks_trigger(Trigger::Start.number()),
+        );
+
         self.channels.enable(self.routes.hb_wake);
     }
 
-    fn configure_peripheral_next_rx(&mut self, _clock: &mut Nrf52PeripheralClock, _egu: &mut Nrf52Egu) {
+    fn configure_peripheral_next_rx(
+        &mut self,
+        clock: &mut Nrf52PeripheralClock,
+        egu: &mut Nrf52Egu,
+    ) {
+        let radio = pac::RADIO;
+        let timer = clock.timer.regs();
+        let end = egu.regs().tasks_trigger(Trigger::TimeslotEnd.number());
+
         self.disable();
+
+        // Take back the channels the ACK and heartbeat phases borrowed.
+        self.channels
+            .reroute(RX_TIMEOUT, timer.events_compare(1), end);
+        self.channels
+            .reroute(RX_CRCERROR, radio.events_crcerror(), end);
+        self.channels.reroute(RX_CRCOK, radio.events_crcok(), end);
+
         self.set_group(self.routes.rx_group);
         self.channels.enable(self.routes.rx);
     }
@@ -323,7 +351,20 @@ impl PeripheralPpi for Nrf52PeripheralPpi {
         let egu = _egu.regs();
 
         self.disable();
+
+        // ACK: radio.disabled -> egu.trigger(timeslot_end)
+        self.channels.set_event(ACK_DONE, radio.events_disabled());
         self.channels.enable(self.routes.ack_done);
+
+        // One-shot START from READY or the software fallback; both keep the
+        // group disable fork of the RX routes they replace.
+        self.channels
+            .reroute(ACK_READY, radio.events_txready(), radio.tasks_start());
+        self.channels.reroute(
+            ACK_FALLBACK,
+            egu.events_triggered(Trigger::AckStart.number()),
+            radio.tasks_start(),
+        );
 
         egu.events_triggered(Trigger::AckStart.number()).write_value(0);
         // RX END must not be mistaken for completion of the upcoming ACK.

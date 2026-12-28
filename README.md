@@ -73,9 +73,10 @@ The slot-end handling time was reduced by keeping RRAM in Standby and raising `G
 A central with two links on nRF52840. A complete program is in [`examples/test.rs`](examples/test.rs).
 
 ```rust
-let sessions = yip::init_central::<2, _, _>(
-    p.RADIO, p.TIMER2,
-    ppi_channels![p.PPI_CH0, /* ... */ p.PPI_CH11],
+let sessions = yip::init_central::<2, _>(
+    p.RADIO, p.TIMER0,
+    ppi_channels![p.PPI_CH0, /* ... */ p.PPI_CH6],
+    yip::CentralFixedPpi::new(p.PPI_CH20, p.PPI_CH27),
     ppi_groups![p.PPI_GROUP0, p.PPI_GROUP1, p.PPI_GROUP2],
     p.EGU2, Irqs, seed,
     yip::Config::default(),
@@ -91,7 +92,7 @@ match rx.read().await {
 let _ = tx.try_write(&data);
 ```
 
-A peripheral is set up with `yip::init_peripheral`. On nRF54L both functions take DPPI channels, a PPIB pair and a GRTC channel instead of PPI channels. The full argument lists are in `src/hardware/nrf52/device.rs` and `src/hardware/nrf54/device.rs`.
+A peripheral is set up with `yip::init_peripheral`. On nRF52840 the roles use pre-programmed PPI channels, so the central needs TIMER0 and the peripheral needs TIMER0 and RTC0. On nRF54L both functions take DPPI channels, a PPIB pair and a GRTC channel instead of PPI channels. The full argument lists are in `src/hardware/nrf52/device.rs` and `src/hardware/nrf54/device.rs`.
 
 Slot length, bitrate and addresses are set through `Config` and must match on both ends.
 

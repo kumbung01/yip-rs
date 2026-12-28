@@ -15,6 +15,12 @@ pub(crate) struct Nrf52CentralClock {
 }
 
 impl Nrf52CentralClock {
+    /// Stop TIMER with SHUTDOWN: one that is only stopped keeps drawing current
+    /// (nRF52840 anomaly 78). Use STOP only where the count must survive.
+    fn shutdown_timer(&mut self) {
+        self.timer.regs().tasks_shutdown().write_value(1);
+    }
+
     pub(crate) fn new<T: TimerInstance>(timer: Peri<'static, T>) -> Self {
         Self {
             timer: super::slot_timer(timer),
@@ -34,7 +40,7 @@ impl CentralClock for Nrf52CentralClock {
     }
 
     fn stop_central(&mut self) {
-        self.timer.stop();
+        self.shutdown_timer();
         self.timer.clear();
         self.central_timer = 0;
     }

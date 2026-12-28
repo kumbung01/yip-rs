@@ -40,12 +40,21 @@ async fn main(spawner: Spawner) {
         }
     );
 
-    let sessions = yip::init_central::<LINKS, _, _>(
+    // The pre-programmed channels 20 and 27 are wired to TIMER0.
+    #[cfg(not(feature = "ack-diagnostics"))]
+    let channels = ppi_channels![
+        p.PPI_CH0, p.PPI_CH1, p.PPI_CH2, p.PPI_CH3, p.PPI_CH4, p.PPI_CH5, p.PPI_CH6,
+    ];
+    #[cfg(feature = "ack-diagnostics")]
+    let channels = ppi_channels![
+        p.PPI_CH0, p.PPI_CH1, p.PPI_CH2, p.PPI_CH3, p.PPI_CH4, p.PPI_CH5, p.PPI_CH6, p.PPI_CH7,
+    ];
+
+    let sessions = yip::init_central::<LINKS, _>(
         p.RADIO,
-        p.TIMER2,
-        ppi_channels![
-            p.PPI_CH0, p.PPI_CH1, p.PPI_CH2, p.PPI_CH3, p.PPI_CH4, p.PPI_CH5, p.PPI_CH6, p.PPI_CH7, p.PPI_CH8, p.PPI_CH9, p.PPI_CH10, p.PPI_CH11,
-        ],
+        p.TIMER0,
+        channels,
+        yip::CentralFixedPpi::new(p.PPI_CH20, p.PPI_CH27),
         yip::ppi_groups![p.PPI_GROUP0, p.PPI_GROUP1, p.PPI_GROUP2],
         p.EGU2,
         Irqs,

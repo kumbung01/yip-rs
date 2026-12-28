@@ -22,6 +22,12 @@ pub(crate) struct Nrf52PeripheralClock {
 }
 
 impl Nrf52PeripheralClock {
+    /// Stop TIMER with SHUTDOWN: one that is only stopped keeps drawing current
+    /// (nRF52840 anomaly 78). Use STOP only where the count must survive.
+    fn shutdown_timer(&mut self) {
+        self.timer.regs().tasks_shutdown().write_value(1);
+    }
+
     pub(crate) fn new<R, T>(rtc: Peri<'static, R>, timer: Peri<'static, T>) -> Self
     where
         R: RtcInstance,
@@ -128,7 +134,7 @@ impl PeripheralClock for Nrf52PeripheralClock {
         self.rtc.disable();
         self.rtc.disable_event(Interrupt::Compare0);
 
-        self.timer.stop();
+        self.shutdown_timer();
         self.timer.clear();
     }
 
@@ -141,7 +147,7 @@ impl PeripheralClock for Nrf52PeripheralClock {
         };
 
         // Every RTC-triggered window needs a fresh relative counter.
-        self.timer.stop();
+        self.shutdown_timer();
         self.timer.clear();
 
         let margin = RADIO_MARGIN_RTC_TICKS + startup_ticks;
@@ -191,7 +197,7 @@ impl PeripheralClock for Nrf52PeripheralClock {
             self.hfclk_startup_rtc_ticks
         };
         // Reset before writing the next window's relative CC values.
-        self.timer.stop();
+        self.shutdown_timer();
         self.timer.clear();
 
         let rtc_now = self.rtc.read();
