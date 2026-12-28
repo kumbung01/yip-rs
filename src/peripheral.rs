@@ -1,16 +1,16 @@
-use crate::hardware::api::{EguDriver, PeripheralClock, PeripheralPpi, PowerDriver, RadioDriver};
 #[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
 use crate::hardware::api::clock::LatencyPoint;
+use crate::hardware::api::{EguDriver, PeripheralClock, PeripheralPpi, PowerDriver, RadioDriver};
 use core::cell::RefCell;
 use embassy_nrf::interrupt::{self, InterruptExt};
 use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex};
 
+use crate::config::*;
 use crate::hardware::clock::Timing;
 use crate::hardware::device::PeripheralDevice;
 use crate::hardware::egu::Trigger::{Start, TimeslotEnd};
 use crate::hardware::impl_yip_egu_handlers;
 use crate::session::YipSession;
-use crate::config::*;
 
 use crate::hop::get_channel;
 use crate::link::{Link, LinkState::*, LinkSubstate::*};
@@ -301,11 +301,7 @@ impl YipPeripheral {
 }
 
 impl YipPeripheral {
-    pub(crate) fn new(
-        device: PeripheralDevice,
-        id: u8,
-        params: PeripheralParams,
-    ) -> Self {
+    pub(crate) fn new(device: PeripheralDevice, id: u8, params: PeripheralParams) -> Self {
         Self {
             timing: Timing::default(),
             idle_heartbeats: 0,
@@ -971,7 +967,14 @@ impl YipPeripheral {
         let _events = self.device.radio.take_interrupt_events();
         #[cfg(feature = "retry-diagnostics")]
         if tx_finished {
-            record_retry_window((1 << 2) | if self.slot.link.tx_attempts > 0 { 1 << 3 } else { 0 });
+            record_retry_window(
+                (1 << 2)
+                    | if self.slot.link.tx_attempts > 0 {
+                        1 << 3
+                    } else {
+                        0
+                    },
+            );
         }
         #[cfg(feature = "ack-diagnostics")]
         let (slot, kind, bytes, sn, nesn) = (

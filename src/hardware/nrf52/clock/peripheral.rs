@@ -4,10 +4,10 @@ use embassy_nrf::{
     timer::{Instance as TimerInstance, Timer},
 };
 
+use super::super::rtc_ratio::RtcRatio;
 use super::{TIMESTAMP_MASK, Timestamp, Timing, captured_timestamp, rx_margin_us};
 use crate::config::*;
 use crate::hardware::api::PeripheralClock;
-use super::super::rtc_ratio::RtcRatio;
 use crate::params::ClockParams;
 
 /// The peripheral sleeps on RTC and times each RX window with TIMER.
@@ -276,7 +276,10 @@ impl PeripheralClock for Nrf52PeripheralClock {
     }
 
     #[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
-    fn irq_latency(&self, _point: crate::hardware::api::clock::LatencyPoint) -> Option<(usize, u32)> {
+    fn irq_latency(
+        &self,
+        _point: crate::hardware::api::clock::LatencyPoint,
+    ) -> Option<(usize, u32)> {
         None
     }
 

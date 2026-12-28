@@ -192,11 +192,7 @@ impl YipCentral {
 }
 
 impl YipCentral {
-    pub(crate) fn new(
-        device: CentralDevice,
-        pipes: usize,
-        params: CentralParams,
-    ) -> Self {
+    pub(crate) fn new(device: CentralDevice, pipes: usize, params: CentralParams) -> Self {
         debug_assert!((1..=YIP_MAX_LINK_COUNT).contains(&pipes));
 
         let seed = device.context.refslot;

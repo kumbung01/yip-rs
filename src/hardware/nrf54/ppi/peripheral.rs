@@ -1,6 +1,8 @@
 use embassy_nrf::{Peri, pac};
 
-use super::{BridgeChannel, Channel, Group, PeriDomain, RADIO_CHANNEL_COUNT, Radio, Routes, connect};
+use super::{
+    BridgeChannel, Channel, Group, PeriDomain, RADIO_CHANNEL_COUNT, Radio, Routes, connect,
+};
 use crate::hardware::api::{EguDriver, PeripheralClock, PeripheralPpi};
 use crate::hardware::clock::Nrf54PeripheralClock;
 use crate::hardware::egu::{HbWait, Nrf54Egu, Rx, Trigger, TxAck};
@@ -125,8 +127,10 @@ impl PeripheralPpi for Nrf54PeripheralPpi {
             self.routes.radio_channels.number(2),
             self.routes.radio_channels.number(5),
         ]);
-        self.completion_group
-            .set_channels(&[self.routes.radio_channels.number(2), self.routes.radio_channels.number(3)]);
+        self.completion_group.set_channels(&[
+            self.routes.radio_channels.number(2),
+            self.routes.radio_channels.number(3),
+        ]);
         self.ack_group
             .set_channels(&[self.routes.radio_channels.number(8)]);
 
@@ -229,12 +233,20 @@ impl PeripheralPpi for Nrf54PeripheralPpi {
         );
     }
 
-    fn configure_peripheral_hb_wait(&mut self, _clock: &mut Nrf54PeripheralClock, _egu: &mut Nrf54Egu) {
+    fn configure_peripheral_hb_wait(
+        &mut self,
+        _clock: &mut Nrf54PeripheralClock,
+        _egu: &mut Nrf54Egu,
+    ) {
         self.clear_peripheral_tx_ack();
         self.routes.activate(&[0, 9]);
     }
 
-    fn configure_peripheral_next_rx(&mut self, _clock: &mut Nrf54PeripheralClock, _egu: &mut Nrf54Egu) {
+    fn configure_peripheral_next_rx(
+        &mut self,
+        _clock: &mut Nrf54PeripheralClock,
+        _egu: &mut Nrf54Egu,
+    ) {
         self.clear_peripheral_tx_ack();
         // Completion stays disarmed until the actual RX-start pulse enables
         // groups. Old CRCOK/timeout events cannot complete a future window.
@@ -302,7 +314,8 @@ impl PeripheralPpi for Nrf54PeripheralPpi {
             cortex_m::asm::dsb();
             timer.subscribe_capture(2).write(|w| w.set_en(false));
             timer.subscribe_capture(3).write(|w| w.set_en(false));
-            self.routes.connect_grtc(clock.grtc.number(), &[timer.subscribe_capture(capture)]);
+            self.routes
+                .connect_grtc(clock.grtc.number(), &[timer.subscribe_capture(capture)]);
             self.routes.activate(&[0]);
             clock.grtc.set_compare(at);
             // nRF54L15 has no CCEN.PASTCC status: a compare armed in the past

@@ -58,7 +58,9 @@ impl CentralClock for Nrf54CentralClock {
 
     fn stop_central(&mut self) {
         if let Some(timeout) = self.grtc_timeout.take() {
-            embassy_nrf::pac::GRTC.timeout().write(|w| w.set_value(timeout));
+            embassy_nrf::pac::GRTC
+                .timeout()
+                .write(|w| w.set_value(timeout));
         }
         self.grtc.disable();
         self.timer.stop();

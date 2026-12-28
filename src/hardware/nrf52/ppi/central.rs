@@ -78,7 +78,8 @@ impl CentralPpi for Nrf52CentralPpi {
 
     fn enable(&mut self) {
         // Completion stays disarmed until the scheduled TX actually starts.
-        self.channels.enable(self.channels.all & !self.completion_mask);
+        self.channels
+            .enable(self.channels.all & !self.completion_mask);
     }
 
     fn disable(&mut self) {

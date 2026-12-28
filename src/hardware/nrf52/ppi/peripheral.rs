@@ -310,8 +310,12 @@ impl PeripheralPpi for Nrf52PeripheralPpi {
         timer.cc(3).write_value(0);
         clock.rtc.enable_event(Interrupt::Compare1);
         clock.rtc.enable_event(Interrupt::Compare2);
-        let channels = self.channels.connect(0, rtc.events_compare(1), timer.tasks_capture(2), None)
-            | self.channels.connect(1, rtc.events_compare(2), timer.tasks_capture(3), None);
+        let channels =
+            self.channels
+                .connect(0, rtc.events_compare(1), timer.tasks_capture(2), None)
+                | self
+                    .channels
+                    .connect(1, rtc.events_compare(2), timer.tasks_capture(3), None);
         self.channels.enable(channels);
         clock.timer.start();
         clock.rtc.enable();
@@ -366,7 +370,8 @@ impl PeripheralPpi for Nrf52PeripheralPpi {
             radio.tasks_start(),
         );
 
-        egu.events_triggered(Trigger::AckStart.number()).write_value(0);
+        egu.events_triggered(Trigger::AckStart.number())
+            .write_value(0);
         // RX END must not be mistaken for completion of the upcoming ACK.
         #[cfg(feature = "ack-diagnostics")]
         radio.events_end().write_value(0);

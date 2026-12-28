@@ -8,8 +8,8 @@ use embassy_nrf::gpio::{Input, Pull};
 use embassy_sync::channel::Channel;
 use yip::YipSession;
 
-use yip::ppi_channels;
 use yip::YipEvent;
+use yip::ppi_channels;
 
 use embassy_executor::Spawner;
 

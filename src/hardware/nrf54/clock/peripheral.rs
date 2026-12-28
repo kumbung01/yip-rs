@@ -203,7 +203,8 @@ impl PeripheralClock for Nrf54PeripheralClock {
         }
         let elapsed_us = self.ratio.grtc_to_timer(elapsed as u32);
         let horizon = elapsed_us + 4 * tm.loop_us + 2_000;
-        let rx_margin_us = BASE_RX_MARGIN_US + (horizon * self.params.relative_clock_ppm).div_ceil(1_000_000);
+        let rx_margin_us =
+            BASE_RX_MARGIN_US + (horizon * self.params.relative_clock_ppm).div_ceil(1_000_000);
         let min_grtc = elapsed as u32 + SCHEDULE_MARGIN_US + startup_us;
         // Start below the anchor fraction; the exact comparison selects the first safe slot.
         let distance_us = self.ratio.grtc_to_timer(min_grtc - 1) + rx_margin_us;
@@ -260,7 +261,10 @@ impl PeripheralClock for Nrf54PeripheralClock {
     }
 
     #[cfg(all(feature = "timing-diagnostics", target_arch = "arm"))]
-    fn irq_latency(&self, point: crate::hardware::api::clock::LatencyPoint) -> Option<(usize, u32)> {
+    fn irq_latency(
+        &self,
+        point: crate::hardware::api::clock::LatencyPoint,
+    ) -> Option<(usize, u32)> {
         use crate::hardware::api::clock::LatencyPoint;
         match point {
             LatencyPoint::Wake => {

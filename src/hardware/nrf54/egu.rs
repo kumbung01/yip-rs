@@ -20,10 +20,7 @@ static EGU10_TAKEN: AtomicBool = AtomicBool::new(false);
 impl Nrf54Egu {
     pub fn new() -> Self {
         let already_taken = EGU10_TAKEN.swap(true, Ordering::Relaxed);
-        debug_assert!(
-            !already_taken,
-            "EGU10 is already in use"
-        );
+        debug_assert!(!already_taken, "EGU10 is already in use");
 
         Self {
             irq: interrupt::typelevel::EGU10::IRQ,

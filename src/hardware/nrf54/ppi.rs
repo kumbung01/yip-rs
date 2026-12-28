@@ -111,7 +111,11 @@ impl<const N: usize> Routes<N> {
             &[pac::GRTC.publish_compare(grtc_channel)],
             &[self.peri_to_radio.subscribe_send()],
         );
-        connect(self.radio_channels.channel(0), &[self.peri_to_radio.publish_receive()], tasks);
+        connect(
+            self.radio_channels.channel(0),
+            &[self.peri_to_radio.publish_receive()],
+            tasks,
+        );
     }
 
     /// Unbind every publisher and subscriber either role may have installed.

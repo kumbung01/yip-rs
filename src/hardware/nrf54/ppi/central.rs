@@ -76,7 +76,8 @@ impl CentralPpi for Nrf54CentralPpi {
         self.group.include(self.routes.radio_channels.number(1));
         // One-shot completion: timeout, CRCOK and CRCERROR publish on channel
         // 2, so one disable gates all.
-        self.completion_group.include(self.routes.radio_channels.number(2));
+        self.completion_group
+            .include(self.routes.radio_channels.number(2));
         // RX-phase address disarm (channel 4).
         self.rx_group.include(self.routes.radio_channels.number(4));
         self.routes.connect_grtc(
