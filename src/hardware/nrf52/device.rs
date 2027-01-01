@@ -1,7 +1,7 @@
 use crate::hardware::context::SlotContext;
 use crate::hardware::{
     clock::{Nrf52CentralClock, Nrf52PeripheralClock},
-    egu::{Nrf52Egu, Nrf52EguInstance},
+    egu::{EguChannels, Nrf52Egu, Nrf52EguInstance},
     power::Nrf52Power,
     ppi::{
         CENTRAL_PPI_CHANNEL_COUNT, Nrf52CentralPpi, Nrf52PeripheralPpi,
@@ -44,14 +44,14 @@ pub(crate) struct PeripheralDevice {
 ///
 /// The timer is TIMER0 because the pre-programmed PPI channels in `fixed` are
 /// wired to it. `channels` takes seven configurable channels, eight with the
-/// `ack-diagnostics` feature.
+/// `ack-diagnostics` feature. `egu` takes channels 0, 1 and 2 of one EGU.
 pub fn init_central<const W: usize, E>(
     radio: Peri<'static, RADIO>,
     timer: Peri<'static, TIMER0>,
     channels: [PpiChannel<'static>; CENTRAL_PPI_CHANNEL_COUNT],
     fixed: CentralFixedPpi,
     groups: [PpiGroup<'static>; 3],
-    egu: Peri<'static, E>,
+    egu: EguChannels<E>,
     _irq: impl Binding<E::Interrupt, central::YipInterruptHandler>,
     seed: u32,
     config: Config,
@@ -87,7 +87,7 @@ where
 ///
 /// The timer and RTC are TIMER0 and RTC0 because the pre-programmed PPI
 /// channels in `fixed` are wired to them. `channels` takes six configurable
-/// channels.
+/// channels. `egu` takes channels 0, 1 and 2 of one EGU.
 pub fn init_peripheral<E>(
     radio: Peri<'static, RADIO>,
     timer: Peri<'static, TIMER0>,
@@ -95,7 +95,7 @@ pub fn init_peripheral<E>(
     channels: [PpiChannel<'static>; PERIPHERAL_PPI_CHANNEL_COUNT],
     fixed: PeripheralFixedPpi,
     groups: [PpiGroup<'static>; 1],
-    egu: Peri<'static, E>,
+    egu: EguChannels<E>,
     _irq: impl Binding<E::Interrupt, peripheral::YipInterruptHandler>,
     id: u8,
     config: Config,

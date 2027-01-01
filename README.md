@@ -78,7 +78,7 @@ let sessions = yip::init_central::<2, _>(
     ppi_channels![p.PPI_CH0, /* ... */ p.PPI_CH6],
     yip::CentralFixedPpi::new(p.PPI_CH20, p.PPI_CH27),
     ppi_groups![p.PPI_GROUP0, p.PPI_GROUP1, p.PPI_GROUP2],
-    p.EGU2_CH0, Irqs, seed,
+    (p.EGU2_CH0, p.EGU2_CH1, p.EGU2_CH2), Irqs, seed,
     yip::Config::default(),
 );
 yip::central::start();

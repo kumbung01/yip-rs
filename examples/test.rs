@@ -61,7 +61,7 @@ async fn main(spawner: Spawner) {
         channels,
         yip::CentralFixedPpi::new(p.PPI_CH20, p.PPI_CH27),
         yip::ppi_groups![p.PPI_GROUP0, p.PPI_GROUP1, p.PPI_GROUP2],
-        p.EGU2_CH0,
+        (p.EGU2_CH0, p.EGU2_CH1, p.EGU2_CH2),
         Irqs,
         seed,
         yip::Config::default(),

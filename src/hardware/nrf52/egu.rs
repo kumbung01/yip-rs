@@ -15,7 +15,7 @@ pub(crate) struct Nrf52Egu {
 }
 
 impl Nrf52Egu {
-    pub fn new<E: Nrf52EguInstance>(egu: Peri<'static, E>) -> Self {
+    pub fn new<E: Nrf52EguInstance>((egu, _, _): EguChannels<E>) -> Self {
         let regs = <E as Nrf52EguInstance>::regs();
 
         Self {
@@ -42,7 +42,7 @@ pub(crate) enum Trigger {
     TimeslotEnd = 0,
     Start = 1,
     /// ACK START fallback relay; its interrupt is never enabled.
-    AckStart = 3,
+    AckStart = 2,
 }
 
 impl Trigger {
@@ -60,15 +60,32 @@ impl Trigger {
     }
 }
 
-/// Channel 0 of an EGU, standing for the whole instance: the driver also uses channels 1 and 3.
+/// Channels 0, 1 and 2 of one EGU, in `Trigger` order.
+///
+/// The driver also owns the instance's interrupt enables, so the remaining
+/// channels are free for PPI use only, not for interrupts.
+pub type EguChannels<E> = (
+    Peri<'static, E>,
+    Peri<'static, <E as Nrf52EguInstance>::Ch1>,
+    Peri<'static, <E as Nrf52EguInstance>::Ch2>,
+);
+
+/// Channel 0 of an EGU. It names the other two channels, so channels of
+/// different EGUs cannot be mixed.
 pub trait Nrf52EguInstance: Channel {
+    type Ch1: Channel;
+    type Ch2: Channel;
+
     fn regs() -> pac::egu::Egu;
 }
 
 macro_rules! impl_egu_regs {
-    ($($reg:ident: $channel:ident), +$(,)?) => {
+    ($($reg:ident: $ch0:ident, $ch1:ident, $ch2:ident;)+) => {
         $(
-            impl Nrf52EguInstance for embassy_nrf::peripherals::$channel {
+            impl Nrf52EguInstance for embassy_nrf::peripherals::$ch0 {
+                type Ch1 = embassy_nrf::peripherals::$ch1;
+                type Ch2 = embassy_nrf::peripherals::$ch2;
+
                 fn regs() -> pac::egu::Egu {
                     pac::$reg
                 }
@@ -78,7 +95,12 @@ macro_rules! impl_egu_regs {
 }
 
 impl_egu_regs!(
-    EGU0: EGU0_CH0, EGU1: EGU1_CH0, EGU2: EGU2_CH0, EGU3: EGU3_CH0, EGU4: EGU4_CH0, EGU5: EGU5_CH0,
+    EGU0: EGU0_CH0, EGU0_CH1, EGU0_CH2;
+    EGU1: EGU1_CH0, EGU1_CH1, EGU1_CH2;
+    EGU2: EGU2_CH0, EGU2_CH1, EGU2_CH2;
+    EGU3: EGU3_CH0, EGU3_CH1, EGU3_CH2;
+    EGU4: EGU4_CH0, EGU4_CH1, EGU4_CH2;
+    EGU5: EGU5_CH0, EGU5_CH1, EGU5_CH2;
 );
 
 // Keep the chip's IRQ names out of the common role implementations.
