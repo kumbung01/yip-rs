@@ -38,7 +38,7 @@ Radio turnarounds and receive timeouts are performed by hardware event routing, 
 | Fine timing | TIMER (1 MHz) | TIMER (1 MHz) |
 | Timestamp | fixed-point `U32F32` (RTC ticks) | fixed-point `U52F12` (us) |
 
-At startup a peripheral measures the ratio between the low-frequency clock and the 1 MHz TIMER for 500 ms and uses it as the conversion coefficient. Time conversion at runtime uses multiplication and shifts only, with no division.
+At startup a peripheral measures the ratio between the low-frequency clock and TIMER and uses it as the conversion coefficient. nRF52 measures for 125 ms with TIMER at 16 MHz, then returns it to 1 MHz; nRF54 measures for 500 ms at 1 MHz. Time conversion at runtime uses multiplication and shifts only, with no division.
 
 ### Packet header
 

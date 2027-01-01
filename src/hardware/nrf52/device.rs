@@ -81,7 +81,7 @@ where
 }
 
 /// Initialize peripheral `id`; RTC-to-TIMER ratio calibration blocks for about
-/// 500 ms. Only values derived from `config` are kept.
+/// 125 ms. Only values derived from `config` are kept.
 ///
 /// The timer and RTC are TIMER0 and RTC0 because the pre-programmed PPI
 /// channels in `fixed` are wired to them. `channels` takes six configurable

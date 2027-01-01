@@ -14,7 +14,7 @@ mod clock;
 mod rtc_ratio;
 
 use clock::{TIMESTAMP_MASK, Timestamp};
-use rtc_ratio::{CALIBRATION_RTC_TICKS, RtcRatio};
+use rtc_ratio::{CALIBRATION_RTC_TICKS, CAPTURE_RTC_TICKS, CAPTURE_TICKS_PER_US, RtcRatio};
 
 fn interval_us(end: Timestamp, start: Timestamp, measured: u32) -> f64 {
     let bits = end.to_bits().wrapping_sub(start.to_bits()) & TIMESTAMP_MASK;
@@ -56,6 +56,27 @@ fn calibration_interval_and_reverse_conversions_use_one_mhz() {
     }
     for invalid in [0, 449_999, 550_001, u32::MAX] {
         assert!(RtcRatio::measured(invalid).is_none());
+    }
+}
+
+#[test]
+fn capture_at_16_mhz_rounds_to_the_one_mhz_calibration_ticks() {
+    let nominal = CAPTURE_RTC_TICKS as u64 * CAPTURE_TICKS_PER_US as u64 * 1_000_000 / 32_768;
+    assert_eq!(nominal, 2_000_000);
+    for (captured, expected) in [
+        (2_000_000, 500_000),
+        (2_000_040, 500_010), // +20 ppm survives the division
+        (2_000_001, 500_000),
+        (2_000_002, 500_001),
+        (1_999_997, 499_999),
+        (1_800_000, 450_000),
+        (2_200_000, 550_000),
+    ] {
+        let ratio = RtcRatio::from_capture(captured).unwrap();
+        assert_eq!(ratio.measured_ticks(), expected);
+    }
+    for invalid in [0, 500_000, 1_799_997, 2_200_002, u32::MAX] {
+        assert!(RtcRatio::from_capture(invalid).is_none());
     }
 }
 

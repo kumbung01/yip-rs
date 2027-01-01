@@ -1,7 +1,14 @@
 use fixed::types::U32F32;
 
-/// 500 ms at the unprescaled 32.768 kHz RTC.
+/// Ratio denominator: 500 ms at the unprescaled 32.768 kHz RTC.
 pub(crate) const CALIBRATION_RTC_TICKS: u32 = 16_384;
+
+/// Interval actually measured: 125 ms, with TIMER at 16 MHz instead of 1 MHz.
+pub(crate) const CAPTURE_RTC_TICKS: u32 = 4_096;
+pub(crate) const CAPTURE_TICKS_PER_US: u32 = 16;
+
+/// 16x the rate over 1/4 of the interval counts 4x the 1 MHz, 500 ms ticks.
+const CAPTURE_DIVISOR: u32 = CAPTURE_TICKS_PER_US * CAPTURE_RTC_TICKS / CALIBRATION_RTC_TICKS;
 
 /// Convert between the 1 MHz TIMER and RTC time in unsigned Q32.32.
 #[derive(Clone, Copy)]
@@ -32,6 +39,13 @@ impl RtcRatio {
         }
     }
 
+    /// 16 MHz TIMER ticks captured over `CAPTURE_RTC_TICKS`, rounded to the
+    /// 1 MHz ticks of the full calibration interval.
+    pub(crate) fn from_capture(ticks: u32) -> Option<Self> {
+        Self::measured(ticks.checked_add(CAPTURE_DIVISOR / 2)? / CAPTURE_DIVISOR)
+    }
+
+    /// 1 MHz TIMER ticks over `CALIBRATION_RTC_TICKS`.
     pub(crate) fn measured(ticks: u32) -> Option<Self> {
         // Reject a missing/misconfigured clock.
         (450_000..=550_000)

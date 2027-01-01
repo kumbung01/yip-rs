@@ -274,10 +274,16 @@ impl PeripheralPpi for Nrf52PeripheralPpi {
     }
 
     fn calibrate_clock_ratio(&mut self, clock: &mut Nrf52PeripheralClock) {
-        use super::super::rtc_ratio::CALIBRATION_RTC_TICKS;
+        use super::super::rtc_ratio::{CAPTURE_RTC_TICKS, CAPTURE_TICKS_PER_US, RtcRatio};
         use embassy_nrf::rtc::{CompareChannel, Interrupt};
+        use embassy_nrf::timer::Frequency;
+
+        const CAPTURE_FREQUENCY: Frequency = Frequency::F16MHz;
+        // Twice the nominal 125 ms capture interval.
+        const TIMEOUT_TICKS: u32 = 250_000 * CAPTURE_TICKS_PER_US;
 
         const {
+            assert!(CAPTURE_FREQUENCY.as_hz() == CAPTURE_TICKS_PER_US * 1_000_000);
             assert!(crate::config::TIMER_TICKS_PER_US == 1);
             assert!(crate::config::RTC_TICK_HZ == 32_768);
         }
@@ -290,12 +296,13 @@ impl PeripheralPpi for Nrf52PeripheralPpi {
 
         self.clear_all();
         clock.rtc.disable();
-        clock.timer.stop();
+        // Only calibration runs TIMER at 16 MHz; `set_frequency` stops it first.
+        clock.timer.set_frequency(CAPTURE_FREQUENCY);
         clock.timer.clear();
         let rtc = clock.rtc.regs();
         let timer = clock.timer.regs();
         let start = crate::config::rtc_wrap(clock.rtc.read().wrapping_add(8));
-        let end = crate::config::rtc_wrap(start.wrapping_add(CALIBRATION_RTC_TICKS));
+        let end = crate::config::rtc_wrap(start.wrapping_add(CAPTURE_RTC_TICKS));
         clock
             .rtc
             .set_compare(CompareChannel::_1, start)
@@ -327,7 +334,7 @@ impl PeripheralPpi for Nrf52PeripheralPpi {
             }
             timer.tasks_capture(0).write_value(1);
             assert!(
-                timer.cc(0).read() < 1_000_000,
+                timer.cc(0).read() < TIMEOUT_TICKS,
                 "RTC/HF calibration timed out"
             );
             core::hint::spin_loop();
@@ -341,12 +348,15 @@ impl PeripheralPpi for Nrf52PeripheralPpi {
         rtc.events_compare(1).write_value(0);
         rtc.events_compare(2).write_value(0);
         rtc.tasks_clear().write_value(1);
-        clock.timer.stop();
+        // Back to the 1 MHz slot timebase.
+        clock
+            .timer
+            .set_frequency(crate::config::TIMER_FREQUENCY_MODE);
         clock.timer.clear();
         if !hfclk_requested {
             clock.stop_hfclk();
         }
-        clock.ratio = super::super::rtc_ratio::RtcRatio::measured(measured)
+        clock.ratio = RtcRatio::from_capture(measured)
             .expect("RTC/HF calibration outside supported clock range");
     }
 
