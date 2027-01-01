@@ -29,9 +29,11 @@ are integrated into `clock.rs`.
 
 The peripheral requests CONSTLAT before arming scan or connected RX and keeps
 it through the ACK exchange (nRF54LM20 erratum 20). It releases CONSTLAT when
-returning to the heartbeat wait or stopping the link. RRAM standby does not
-replace this requirement. HFXO start/stop also brackets PLLSTART/PLLSTOP as
-required by erratum 39, including startup calibration.
+returning to the heartbeat wait or stopping the link. The central starts a TX
+from GRTC in every slot, usually with the CPU asleep, so it holds CONSTLAT from
+`start()` to `stop()`. This can raise idle current; that has not been measured.
+RRAM standby does not replace this requirement. HFXO start/stop also brackets
+PLLSTART/PLLSTOP as required by erratum 39, including startup calibration.
 
 For hardware comparisons, use a pin reset. Erratum 63 permits incomplete soft
 resets during MCU power transitions, so repeated debugger resets alone do not

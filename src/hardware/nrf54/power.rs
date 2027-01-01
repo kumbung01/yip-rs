@@ -6,6 +6,9 @@ pub(crate) struct Nrf54Power;
 
 impl PowerDriver for Nrf54Power {
     fn start_central(&mut self) {
+        // Erratum 20: a TX that starts while the CPU sleeps can lose its
+        // payload. GRTC starts one every slot, so hold CONSTLAT while running.
+        pac::POWER.tasks_constlat().write_value(1);
         // The central sleeps between its two interrupts of every slot. From
         // the reset-default mode RRAM takes about 16 us to power up before the
         // handler can run; from standby the handler starts within 1 us.
@@ -13,6 +16,7 @@ impl PowerDriver for Nrf54Power {
     }
 
     fn stop_central(&mut self) {
+        pac::POWER.tasks_lowpwr().write_value(1);
         set_rram_mode(RRAM_IDLE_MODE);
     }
 
