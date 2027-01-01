@@ -60,6 +60,8 @@ where
     E: Nrf52EguInstance,
     central::YipInterruptHandler: Handler<E::Interrupt>,
 {
+    // Applies the anomaly 246 workaround before RADIO DMA can start.
+    let power = Nrf52Power::new();
     // Sessions trigger this EGU to wake the role.
     let egu = Nrf52Egu::new(egu);
     register_egu(egu.regs());
@@ -70,7 +72,7 @@ where
             clock: Nrf52CentralClock::new(timer),
             ppi: Nrf52CentralPpi::new(channels, fixed, groups),
             egu,
-            power: Nrf52Power,
+            power,
             context: SlotContext {
                 refslot: seed,
                 ..SlotContext::default()
@@ -102,6 +104,8 @@ where
     E: Nrf52EguInstance,
     peripheral::YipInterruptHandler: Handler<E::Interrupt>,
 {
+    // Applies the anomaly 246 workaround before RADIO DMA can start.
+    let power = Nrf52Power::new();
     // Sessions trigger this EGU to wake the role.
     let egu = Nrf52Egu::new(egu);
     register_egu(egu.regs());
@@ -112,7 +116,7 @@ where
             clock: Nrf52PeripheralClock::new(rtc, timer),
             ppi: Nrf52PeripheralPpi::new(channels, fixed, groups),
             egu,
-            power: Nrf52Power,
+            power,
             // A peripheral adopts the central's slot numbering on sync.
             context: SlotContext::default(),
         },
