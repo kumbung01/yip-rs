@@ -14,7 +14,7 @@ defmt = { version = "1", optional = true }
 log = { version = "0.4", optional = true }
 
 embassy-time = { version = "0.5" }
-embassy-sync = { version = "0.8" }
+embassy-sync = { version = "0.9" }
 embassy-futures = { version = "0.1" }
 embassy-nrf = { version = "0.11", features = [
     "unstable-pac",
@@ -28,8 +28,6 @@ static_cell = "2.1"
 paste = "1.0"
 
 [dev-dependencies]
-# `examples/test.rs` waits on button edges, which needs GPIOTE.
-embassy-nrf = { version = "0.11", features = ["gpiote"] }
 embassy-executor = { version = "0.10", features = [
     "platform-cortex-m",
     "executor-thread",
@@ -77,11 +75,12 @@ opt-level = 2
 debug = 2
 
 
-# Pinned to the upstream commit that merged embassy-rs/embassy#7352. `yip` uses
-# `timer::Frequency::as_hz` from it, which no crates.io release includes yet.
+# Keep this at the commit RMK pins, so firmware can use both. `yip` also needs
+# `timer::Frequency::as_hz` (embassy-rs/embassy#7352), which no crates.io release
+# includes yet.
 [patch.crates-io]
-embassy-nrf = { git = "https://github.com/embassy-rs/embassy", rev = "e5cde5cc3ea78b3fff2714ecb2f0b92055471a15" }
-embassy-time = { git = "https://github.com/embassy-rs/embassy", rev = "e5cde5cc3ea78b3fff2714ecb2f0b92055471a15" }
-embassy-sync = { git = "https://github.com/embassy-rs/embassy", rev = "e5cde5cc3ea78b3fff2714ecb2f0b92055471a15" }
-embassy-futures = { git = "https://github.com/embassy-rs/embassy", rev = "e5cde5cc3ea78b3fff2714ecb2f0b92055471a15" }
-embassy-executor = { git = "https://github.com/embassy-rs/embassy", rev = "e5cde5cc3ea78b3fff2714ecb2f0b92055471a15" }
+embassy-nrf = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-time = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-sync = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-futures = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-executor = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }

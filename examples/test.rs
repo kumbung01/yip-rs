@@ -3,8 +3,9 @@
 use defmt_rtt as _;
 use embassy_futures::select::{Either, select};
 
-use embassy_nrf::bind_interrupts;
-use embassy_nrf::gpio::{Input, Pull};
+use embassy_nrf::gpio::{self, Input, Pull};
+use embassy_nrf::mode::Async;
+use embassy_nrf::{bind_interrupts, peripherals};
 use embassy_sync::channel::Channel;
 use yip::YipSession;
 
@@ -37,6 +38,10 @@ async fn main(spawner: Spawner) {
     bind_interrupts!(
         struct Irqs {
             EGU2_SWI2 => YipInterruptHandler;
+            GPIOTE => gpio::InterruptHandler<peripherals::P0_11>,
+                gpio::InterruptHandler<peripherals::P0_12>,
+                gpio::InterruptHandler<peripherals::P0_24>,
+                gpio::InterruptHandler<peripherals::P0_25>;
         }
     );
 
@@ -56,17 +61,17 @@ async fn main(spawner: Spawner) {
         channels,
         yip::CentralFixedPpi::new(p.PPI_CH20, p.PPI_CH27),
         yip::ppi_groups![p.PPI_GROUP0, p.PPI_GROUP1, p.PPI_GROUP2],
-        p.EGU2,
+        p.EGU2_CH0,
         Irqs,
         seed,
         yip::Config::default(),
     );
     yip::central::start();
 
-    let b1 = Input::new(p.P0_11, Pull::Up);
-    let b2 = Input::new(p.P0_12, Pull::Up);
-    let b3 = Input::new(p.P0_24, Pull::Up);
-    let b4 = Input::new(p.P0_25, Pull::Up);
+    let b1 = Input::new_async(p.P0_11, Irqs, Pull::Up);
+    let b2 = Input::new_async(p.P0_12, Irqs, Pull::Up);
+    let b3 = Input::new_async(p.P0_24, Irqs, Pull::Up);
+    let b4 = Input::new_async(p.P0_25, Irqs, Pull::Up);
 
     spawner.spawn(gpio_task(b1, b2, b3, b4).unwrap());
 
@@ -112,10 +117,10 @@ pub static COUNTS: Channel<CriticalSectionRawMutex, u32, 16> = Channel::new();
 
 #[embassy_executor::task]
 async fn gpio_task(
-    mut b1: Input<'static>,
-    mut b2: Input<'static>,
-    mut b3: Input<'static>,
-    mut b4: Input<'static>,
+    mut b1: Input<'static, Async>,
+    mut b2: Input<'static, Async>,
+    mut b3: Input<'static, Async>,
+    mut b4: Input<'static, Async>,
 ) {
     loop {
         let id = match select4(

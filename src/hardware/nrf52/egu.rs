@@ -2,7 +2,7 @@ use crate::hardware::api::EguDriver;
 
 use embassy_nrf::{
     Peri,
-    egu::{Egu as EmbassyEgu, Instance},
+    egu::{Channel, Egu as EmbassyEgu},
     interrupt, pac,
 };
 
@@ -60,14 +60,15 @@ impl Trigger {
     }
 }
 
-pub trait Nrf52EguInstance: Instance {
+/// Channel 0 of an EGU, standing for the whole instance: the driver also uses channels 1 and 3.
+pub trait Nrf52EguInstance: Channel {
     fn regs() -> pac::egu::Egu;
 }
 
 macro_rules! impl_egu_regs {
-    ($($reg:ident), +$(,)?) => {
+    ($($reg:ident: $channel:ident), +$(,)?) => {
         $(
-            impl Nrf52EguInstance for embassy_nrf::peripherals::$reg {
+            impl Nrf52EguInstance for embassy_nrf::peripherals::$channel {
                 fn regs() -> pac::egu::Egu {
                     pac::$reg
                 }
@@ -76,7 +77,9 @@ macro_rules! impl_egu_regs {
     };
 }
 
-impl_egu_regs!(EGU0, EGU1, EGU2, EGU3, EGU4, EGU5);
+impl_egu_regs!(
+    EGU0: EGU0_CH0, EGU1: EGU1_CH0, EGU2: EGU2_CH0, EGU3: EGU3_CH0, EGU4: EGU4_CH0, EGU5: EGU5_CH0,
+);
 
 // Keep the chip's IRQ names out of the common role implementations.
 macro_rules! impl_yip_egu_handlers {
